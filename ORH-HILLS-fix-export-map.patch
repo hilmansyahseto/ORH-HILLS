@@ -1,0 +1,85 @@
+*** Begin Patch
+*** Update File: odoo/index.html
+@@
+  if(pts.length){
++  // Sertakan seluruh geometri jalan, bukan hanya titik toko/depot.
++  // Garis jalan dapat melengkung melewati batas koordinat titik berhenti.
++  if(res&&Array.isArray(res.mapLines)){
++   res.mapLines.forEach(line=>{
++    (line.coords||[]).forEach(c=>{
++     if(Array.isArray(c)&&Number.isFinite(Number(c[0]))&&Number.isFinite(Number(c[1])))pts.push([Number(c[0]),Number(c[1])]);
++    });
++   });
++  }
+   const fit=()=>{try{map.invalidateSize();if(!map.getSize().x)return;map.fitBounds(L.latLngBounds(pts),{padding:[30,30],animate:!!opt.animate})}catch(e){}};
+   fit();
+   if(!opt.noDelay)setTimeout(fit,300);
+@@
+ function snapshotGlCanvas(){
+  return new Promise(resolve=>{
+   let gm=null;try{gm=glLayer&&glLayer.getMaplibreMap&&glLayer.getMaplibreMap()}catch(e){}
+   if(!gm){resolve(null);return}
+   let done=false;
+   const take=()=>{
+    if(done)return;done=true;
+-   try{const cv=gm.getCanvas();const c=document.createElement('canvas');c.width=cv.width;c.height=cv.height;c.getContext('2d').drawImage(cv,0,0);
+-    const rect=cv.getBoundingClientRect(),crect=map.getContainer().getBoundingClientRect();
+-    resolve({canvas:c,scale:cv.width/(rect.width||cv.clientWidth||1),offX:crect.left-rect.left,offY:crect.top-rect.top})}
++   try{
++    const cv=gm.getCanvas(),rect=cv.getBoundingClientRect(),crect=map.getContainer().getBoundingClientRect();
++    if(!cv.width||!cv.height||!rect.width||!rect.height){resolve(null);return}
++    const c=document.createElement('canvas');c.width=cv.width;c.height=cv.height;
++    c.getContext('2d').drawImage(cv,0,0);
++    // Skala X/Y dihitung terpisah agar tidak menggeser atau memotong peta
++    // pada layar dengan device-pixel-ratio atau ukuran kontainer berbeda.
++    resolve({
++     canvas:c,
++     scaleX:cv.width/rect.width,
++     scaleY:cv.height/rect.height,
++     offX:crect.left-rect.left,
++     offY:crect.top-rect.top
++    });
++   }
+    catch(e){resolve(null)}
+   };
+@@
+ function compositeMapWithMarkers(g,r,snap){
+  if(!snap)return null;
+- const size=map.getSize(),scale=snap.scale;
++ const size=map.getSize(),scaleX=snap.scaleX||snap.scale,scaleY=snap.scaleY||snap.scale;
++ if(!size.x||!size.y||!scaleX||!scaleY)return null;
++ const scale=Math.min(scaleX,scaleY);
+  const comp=document.createElement('canvas');
+- comp.width=Math.round(size.x*scale);comp.height=Math.round(size.y*scale);
++ comp.width=Math.round(size.x*scaleX);comp.height=Math.round(size.y*scaleY);
+  const ctx=comp.getContext('2d');
+  ctx.fillStyle='#e7edf5';ctx.fillRect(0,0,comp.width,comp.height);
+- ctx.drawImage(snap.canvas,-snap.offX*scale,-snap.offY*scale);
+- const P=(lat,lng)=>{const p=map.latLngToContainerPoint([lat,lng]);return {x:p.x*scale,y:p.y*scale}};
++ ctx.drawImage(snap.canvas,-snap.offX*scaleX,-snap.offY*scaleY);
++ const P=(lat,lng)=>{const p=map.latLngToContainerPoint([lat,lng]);return {x:p.x*scaleX,y:p.y*scaleY}};
+@@
+ async function captureScheduleMap(g,r){
+  if(!r)return null;
+  document.querySelector('[data-tab="map"]').click();
+- await sleep(250);
++ await sleep(350);
+  ensureMap();
++ map.invalidateSize({animate:false});
+  drawMap(g,r,{animate:false,noDelay:true});
+- await sleep(400);
++ await sleep(600);
+  await waitGlIdle();
+- await sleep(500);
++ await sleep(300);
+  try{const snap=await snapshotGlCanvas();return compositeMapWithMarkers(g,r,snap)}
+  catch(e){console.warn('Komposit peta gagal',e);return null}
+@@
+      const dataUrl=await captureScheduleMap(g,r);
+     if(dataUrl){
+      const imageId=wb.addImage({base64:dataUrl,extension:'png'});
+-     ws.addImage(imageId,{tl:{col:12,row:1},br:{col:24,row:27}});
++     // Gunakan ukuran piksel tetap dengan rasio peta 470px agar gambar
++     // tidak dipaksa mengikuti tinggi/lebar sel Excel yang berbeda.
++     ws.addImage(imageId,{tl:{col:12,row:1},ext:{width:900,height:470}});
+*** End Patch
