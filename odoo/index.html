@@ -745,7 +745,7 @@ async function captureScheduleMap(g,r){
  await sleep(400);
  // framing diterapkan setelah semua pengaturan tampilan selesai, supaya tidak tertimpa
  map.invalidateSize();
- if(framing&&map.getSize().x)map.fitBounds(framing.bounds,{animate:false,maxZoom:17,padding:[40,40]});
+ if(framing&&map.getSize().x)map.fitBounds(framing.bounds,{animate:false,maxZoom:15,padding:[30,30]});
  await sleep(300);
  await waitGlIdle();
  await sleep(500);
