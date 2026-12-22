@@ -1,0 +1,497 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>RoutePro — GPS Viewer & Optimasi Rute v12</title>
+
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" />
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script src="https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.0.20/leaflet-maplibre-gl.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
+
+<link rel="stylesheet" href="css/app.css"/>
+</head>
+<body>
+
+<div class="toast-container" id="toastContainer"></div>
+<div class="loading-overlay" id="loadingOverlay"><div class="spinner"></div><div class="ld-text" id="loadingText">Memproses...</div></div>
+
+<div class="app-shell">
+  <aside class="side-nav">
+    <div class="brand">
+      <div class="brand-icon">🚛</div>
+      <div class="brand-text"><h1>RoutePro</h1><small>GPS & Optimasi Rute</small></div>
+    </div>
+    <nav class="nav-menu">
+      <div class="nav-section-title">GPS Viewer</div>
+      <button class="nav-item active" data-page="gps"><span class="ic">📍</span><span>GPS Route Viewer</span></button>
+      <div class="nav-section-title">Optimasi Rute</div>
+      <button class="nav-item" data-page="optimasi"><span class="ic">🚀</span><span>Optimasi Rute</span></button>
+      <button class="nav-item" data-page="hasil"><span class="ic">📊</span><span>Hasil Optimasi</span></button>
+      <button class="nav-item" data-page="animasi"><span class="ic">🎬</span><span>Animasi Rute</span></button>
+      <button class="nav-item" data-page="jalur"><span class="ic">🛣️</span><span>Jalur Tersimpan</span><span class="badge-count" id="navJalurCount" style="display:none;">0</span></button>
+      <div class="nav-section-title">Data & Export</div>
+      <button class="nav-item" data-page="kelola"><span class="ic">🏪</span><span>Kelola Toko</span></button>
+      <button class="nav-item" data-page="export"><span class="ic">💾</span><span>Export & Backup</span></button>
+      <div class="nav-section-title">Integrasi Odoo</div>
+      <button class="nav-item" data-page="odoo"><span class="ic">🏭</span><span>Odoo Transport Scheduling</span></button>
+    </nav>
+    <div class="side-footer"><button class="theme-toggle" id="btnTheme"><span>🌙</span><span>Mode Gelap</span></button></div>
+  </aside>
+
+  <main class="main-content">
+    <header class="top-header">
+      <div><h1 class="page-title" id="pageTitle">📍 GPS Route Viewer</h1><p class="page-sub" id="pageSub">Import file GPS, visualisasi jalur, heatmap, dan export KML</p></div>
+      <div class="header-actions">
+        <button class="btn-header" id="btnSaveConfig">💾 Simpan Pengaturan</button>
+        <button class="btn-header" id="btnLoadConfig">📂 Muat Pengaturan</button>
+        <button class="btn-header" id="btnResetAll" style="color:var(--danger);border-color:rgba(220,38,38,.3);">🔄 Reset Semua</button>
+      </div>
+    </header>
+
+    <div class="page-body">
+
+      <!-- PAGE: GPS -->
+      <div class="page-view active" id="page-gps">
+        <div class="grid-2">
+          <div>
+            <div class="card" id="gpsUploadCard">
+              <div class="card-header"><h3>📂 Import File GPS</h3><span class="sub">Format: .xlsx / .xls / .csv</span></div>
+              <div class="card-body">
+                <div class="drop-zone" id="gpsDropZone">
+                  <input type="file" id="gpsFileInput" accept=".xlsx,.xls,.csv">
+                  <div class="dz-icon">📂</div>
+                  <div class="dz-title">Klik atau drag & drop file GPS</div>
+                  <div class="dz-sub">Wajib ada kolom <b>lat</b> &amp; <b>lon</b></div>
+                </div>
+                <div id="gpsSheetPicker" class="sheet-picker hidden">
+                  <div class="sp-title">📋 Pilih Sheet yang Akan Diproses</div>
+                  <div class="sheet-list" id="gpsSheetList"></div>
+                  <button class="btn btn-primary btn-full" id="gpsBtnProsesSheet" style="margin-top:6px;">▶️ Proses Sheet Terpilih</button>
+                </div>
+                <div id="gpsFileInfo"></div>
+                <div id="gpsErrorBox"></div>
+              </div>
+            </div>
+            <div class="card hidden" id="gpsControlCard">
+              <div class="card-header"><h3>🎨 Kontrol Tampilan</h3></div>
+              <div class="card-body">
+                <button class="btn btn-danger btn-full" id="gpsBtnClearData" style="margin-bottom:14px;position:sticky;top:0;z-index:20;">🗑️ Bersihkan Data GPS & Mulai Lagi</button>
+                <div class="info-box" style="margin-bottom:14px;font-size:11px;">💡 Setelah dibersihkan, Anda bisa langsung import file GPS baru.</div>
+                <div class="form-group">
+                  <label>Warna Jalur</label>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;" id="gpsPalette"></div>
+                  <div style="display:flex;align-items:center;gap:10px;">
+                    <input type="color" id="gpsColorPicker" value="#2E86C1" style="width:44px;height:34px;padding:0;border:none;border-radius:6px;cursor:pointer;">
+                    <span style="font-size:12px;color:var(--muted);">Warna kustom</span>
+                  </div>
+                </div>
+                <div class="form-group"><label>Ketebalan: <span id="gpsLineWidthVal">4</span>px</label><input type="range" id="gpsLineWidth" min="1" max="12" value="4"></div>
+                <div class="form-group"><label>Opasitas: <span id="gpsLineOpacityVal">80%</span></label><input type="range" id="gpsLineOpacity" min="10" max="100" value="80" step="5"></div>
+                <hr class="divider">
+                <label style="display:flex;align-items:center;gap:8px;margin-bottom:8px;text-transform:none;font-size:12.5px;cursor:pointer;"><input type="checkbox" id="gpsChkMarkers" checked style="width:auto;"> Tampilkan marker titik</label>
+                <label style="display:flex;align-items:center;gap:8px;margin-bottom:8px;text-transform:none;font-size:12.5px;cursor:pointer;"><input type="checkbox" id="gpsChkHeat" checked style="width:auto;"> Tampilkan heatmap</label>
+                <label style="display:flex;align-items:center;gap:8px;margin-bottom:8px;text-transform:none;font-size:12.5px;cursor:pointer;"><input type="checkbox" id="gpsChkArrows" checked style="width:auto;"> Tampilkan arah panah</label>
+                <label style="display:flex;align-items:center;gap:8px;margin-bottom:8px;text-transform:none;font-size:12.5px;cursor:pointer;"><input type="checkbox" id="gpsChkStartEnd" checked style="width:auto;"> Tandai awal &amp; akhir</label>
+                <hr class="divider">
+                <button class="btn btn-success btn-full" id="gpsBtnKml">⬇️ Download KML (Jalur GPS)</button>
+              </div>
+            </div>
+          </div>
+          <div>
+            <div class="card"><div class="card-header"><h3>🗺️ Peta GPS</h3><span class="sub" id="gpsMapBadge">—</span></div><div id="gpsMap" class="map-container"></div></div>
+            <div class="card hidden" id="gpsStatsCard"><div class="card-header"><h3>📊 Statistik GPS</h3></div><div class="card-body" id="gpsStatsBox"></div></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- PAGE: OPTIMASI -->
+      <div class="page-view" id="page-optimasi">
+        <div class="grid-2">
+          <div>
+            <div class="card" id="optUploadCard">
+              <div class="card-header"><h3>1️⃣ Upload Data Toko</h3><span class="sub">Nama | Lat | Lon (+ Jam Request opsional)</span></div>
+              <div class="card-body">
+                <div class="drop-zone" id="optDropZone">
+                  <input type="file" id="fileInput" accept=".csv,.xlsx,.xls">
+                  <div class="dz-icon">🏪</div>
+                  <div class="dz-title">Klik atau drag & drop file toko</div>
+                  <div class="dz-sub">Kolom: Nama | Latitude | Longitude · Bisa upload Excel/CSV atau ambil SCH dari modul Odoo</div>
+                </div>
+                <div id="optSheetPicker" class="sheet-picker hidden">
+                  <div class="sp-title">📋 Pilih Sheet yang Akan Diproses</div>
+                  <div class="sheet-list" id="optSheetList"></div>
+                  <button class="btn btn-primary btn-full" id="optBtnProsesSheet" style="margin-top:6px;">▶️ Proses Sheet Terpilih</button>
+                </div>
+                <div id="optFileInfo"></div>
+                <div id="uploadStatus"></div>
+                <button class="btn btn-danger btn-full" id="optBtnClearData" style="margin-top:14px;">🗑️ Bersihkan Data Toko</button>
+              </div>
+            </div>
+            <div class="card hidden" id="optColumnCard">
+              <div class="card-header"><h3>2️⃣ Kolom & Titik Pabrik</h3></div>
+              <div class="card-body">
+                <div class="form-group"><label>Kolom Nama Toko</label><select id="colNama"></select></div>
+                <div class="row">
+                  <div class="form-group"><label>Kolom Latitude</label><select id="colLat"></select></div>
+                  <div class="form-group"><label>Kolom Longitude</label><select id="colLon"></select></div>
+                </div>
+                <div class="form-group"><label>Kolom Jam Request (opsional)</label><select id="colJamReq"><option value="">— Tidak ada / isi manual —</option></select></div>
+                <hr class="divider">
+                <div class="row">
+                  <div class="form-group"><label>Latitude Pabrik</label><input type="number" step="any" id="gudangLat" placeholder="-6.9"/></div>
+                  <div class="form-group"><label>Longitude Pabrik</label><input type="number" step="any" id="gudangLon" placeholder="106.9"/></div>
+                </div>
+              </div>
+            </div>
+            <div class="card" id="optJamKerjaCard">
+              <div class="card-header"><h3>3️⃣ Jam Kerja & Istirahat</h3></div>
+              <div class="card-body">
+                <div class="row">
+                  <div class="form-group"><label>Jam Mulai Kerja</label><input type="time" id="jamMulai" value="07:30"/></div>
+                  <div class="form-group"><label>Jam Selesai Kerja</label><input type="time" id="jamSelesai" value="17:00"/></div>
+                </div>
+                <div class="row">
+                  <div class="form-group"><label>Jam Berangkat Hari 1</label><input type="time" id="jamBerangkat" value="07:00"/></div>
+                  <div class="form-group"><label>Istirahat Setelah (jam)</label><input type="number" step="any" id="istirahatSetelahJam" value="4" min="0.5"/></div>
+                </div>
+                <div class="info-box" style="margin-top:8px;">💡 Sistem akan otomatis memundurkan jam berangkat jika ada request jam pagi, agar tetap 1 hari tanpa perlu menginap.</div>
+              </div>
+            </div>
+            <div class="card" id="optReqJamCard">
+              <div class="card-header"><h3>4️⃣ Request Jam per Toko</h3></div>
+              <div class="card-body">
+                <label style="display:flex;align-items:center;gap:8px;text-transform:none;font-size:12.5px;cursor:pointer;margin-bottom:12px;"><input type="checkbox" id="pakaiReqJam" style="width:auto;"> Aktifkan request jam per toko</label>
+                <div id="reqJamFields" style="opacity:.4;pointer-events:none;">
+                  <div style="max-height:300px;overflow-y:auto;border:1px solid var(--border);border-radius:8px;">
+                    <table id="tabelReqJam" style="font-size:12px;"><thead><tr><th style="width:40px;">#</th><th>Nama Toko</th><th style="width:120px;">Jam Request</th></tr></thead><tbody></tbody></table>
+                  </div>
+                  <div class="info-box" style="margin-top:10px;" id="reqSummary"><b>0</b> toko memiliki request jam.</div>
+                  <button class="btn btn-ghost btn-sm btn-full" id="btnClearReq" style="margin-top:8px;">🗑️ Hapus Semua Request</button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div>
+            <div class="card" id="optFirstCard">
+              <div class="card-header"><h3>5️⃣ Request Kirim Toko Pertama</h3></div>
+              <div class="card-body">
+                <label style="display:flex;align-items:center;gap:8px;text-transform:none;font-size:12.5px;cursor:pointer;margin-bottom:12px;"><input type="checkbox" id="pakaiFirst" style="width:auto;"> Aktifkan request kirim toko pertama</label>
+                <div id="firstFields" style="opacity:.4;pointer-events:none;">
+                  <label>Cari & Pilih Toko Pertama</label>
+                  <div class="ac-wrap">
+                    <input type="text" id="firstTokoInput" placeholder="Ketik nama toko..." autocomplete="off"/>
+                    <div class="ac-list" id="firstTokoList"></div>
+                  </div>
+                  <div id="firstTokoSelectedBadge"></div>
+                </div>
+              </div>
+            </div>
+            <div class="card" id="optModeCard">
+              <div class="card-header"><h3>6️⃣ Mode Pengiriman</h3></div>
+              <div class="card-body">
+                <label style="display:flex;align-items:flex-start;gap:8px;text-transform:none;font-size:12.5px;cursor:pointer;margin-bottom:10px;padding:10px;border:1px solid var(--border);border-radius:8px;"><input type="radio" name="modeRute" value="optimal" checked style="width:auto;margin-top:2px;"><div><b>Rute Optimal (2-opt)</b><div style="font-size:11px;color:var(--muted);">Jarak total paling minimal</div></div></label>
+                <label style="display:flex;align-items:flex-start;gap:8px;text-transform:none;font-size:12.5px;cursor:pointer;margin-bottom:10px;padding:10px;border:1px solid var(--border);border-radius:8px;"><input type="radio" name="modeRute" value="terdekat" style="width:auto;margin-top:2px;"><div><b>Toko Terdekat (Nearest Neighbor)</b><div style="font-size:11px;color:var(--muted);">Cepat & sederhana</div></div></label>
+                <label style="display:flex;align-items:flex-start;gap:8px;text-transform:none;font-size:12.5px;cursor:pointer;margin-bottom:10px;padding:10px;border:1px solid var(--border);border-radius:8px;"><input type="radio" name="modeRute" value="terjauh" style="width:auto;margin-top:2px;"><div><b>Toko Terjauh (Farthest Neighbor)</b><div style="font-size:11px;color:var(--muted);">Menyisir titik terjauh secara dinamis dari posisi terakhir</div></div></label>
+                <label style="display:flex;align-items:flex-start;gap:8px;text-transform:none;font-size:12.5px;cursor:pointer;margin-bottom:10px;padding:10px;border:1px solid var(--border);border-radius:8px;"><input type="radio" name="modeRute" value="terdekat_opt" style="width:auto;margin-top:2px;"><div><b>Terdekat + 2-opt</b><div style="font-size:11px;color:var(--muted);">Biasanya lebih baik</div></div></label>
+                <label style="display:flex;align-items:flex-start;gap:8px;text-transform:none;font-size:12.5px;cursor:pointer;padding:10px;border:2px solid rgba(124,58,237,.4);border-radius:8px;background:rgba(124,58,237,.06);"><input type="radio" name="modeRute" value="waktu_tersingkat" style="width:auto;margin-top:2px;"><div><b>⭐ Waktu Tersingkat (Paling Optimal)</b><div style="font-size:11px;color:var(--muted);">Prioritaskan durasi tercepat · boleh putar balik · gunakan tol jika tersedia · <b style="color:#059669;">otomatis mundurkan jam berangkat jika perlu</b></div></div></label>
+              </div>
+            </div>
+            <div class="card" id="optParamCard">
+              <div class="card-header"><h3>7️⃣ Parameter Engkel & BBM</h3></div>
+              <div class="card-body">
+                <div class="row">
+                  <div class="form-group"><label>Kecepatan (km/jam)</label><input type="number" step="any" id="paramKecepatan" value="45" min="1"/></div>
+                  <div class="form-group"><label>Bongkar/Muat (menit)</label><input type="number" step="any" id="paramBongkar" value="15" min="0"/></div>
+                </div>
+                <div class="row">
+                  <div class="form-group"><label>Istirahat (menit)</label><input type="number" step="any" id="paramIstirahat" value="60" min="0"/></div>
+                  <div class="form-group"><label>Persiapan (menit)</label><input type="number" step="any" id="paramPersiapan" value="30" min="0"/></div>
+                </div>
+                <div class="info-box" style="margin-top:10px;">🛏️ Titik menginap khusus (opsional). Jika estimasi perjalanan membuat jadwal toko melewati pukul 17.00, titik istirahat ini dapat digunakan sebagai lokasi bermalam dan titik awal hari berikutnya. Jika kosong, mekanisme istirahat normal digunakan.</div>
+                <div id="restStopList" style="margin-top:8px;"></div>
+                <button type="button" class="btn btn-ghost btn-sm" id="btnAddRestStop" style="margin-top:8px;">＋ Tambah Titik Istirahat</button>
+                <hr class="divider">
+                <div class="row">
+                  <div class="form-group"><label>Konsumsi BBM (km/L)</label><input type="number" step="any" id="paramKonsumsiBBM" value="7" min="0.1"/></div>
+                  <div class="form-group"><label>Harga BBM (Rp/L)</label><input type="number" step="any" id="paramHargaBBM" value="6800" min="0"/></div>
+                </div>
+                <div class="info-box" style="margin-top:8px;font-size:11px;">💡 Default: 1 liter untuk 7 km · Rp 6.800/liter</div>
+              </div>
+            </div>
+            <div class="card" id="optTolCard">
+              <div class="card-header"><h3>8️⃣ Routing & Opsi Tol</h3></div>
+              <div class="card-body">
+                <div class="info-box success" style="margin-bottom:12px;">✅ Peta: OpenFreeMap · Routing: OSRM + GraphHopper</div>
+                <div class="form-group">
+                  <label>Server Routing OSRM (opsional)</label>
+                  <input type="text" id="osrmServer" placeholder="Kosongkan = server publik"/>
+                  <button type="button" class="btn btn-ghost btn-sm" id="btnTestOsrm" style="margin-top:6px;">🧭 Tes Server</button>
+                  <div id="testOsrmStatus" style="font-size:11.5px;margin-top:6px;"></div>
+                </div>
+                <label style="display:flex;align-items:center;gap:8px;text-transform:none;font-size:12.5px;cursor:pointer;margin:12px 0;"><input type="checkbox" id="pakaiTol" style="width:auto;"> ⭐ Gunakan jalan tol (GraphHopper)</label>
+                <div id="tolFields" style="opacity:.4;pointer-events:none;">
+                  <div class="form-group">
+                    <label>GraphHopper API Key</label>
+                    <input type="text" id="ghApiKey" placeholder="Tempel API key di sini"/>
+                    <button type="button" class="btn btn-ghost btn-sm" id="btnTestKey" style="margin-top:6px;">🔑 Test API Key</button>
+                    <div id="testKeyStatus" style="font-size:11.5px;margin-top:6px;"></div>
+                  </div>
+                  <div class="row">
+                    <div class="form-group"><label>Kecepatan Tol (km/jam)</label><input type="number" step="any" id="paramKecepatanTol" value="60" min="1"/></div>
+                    <div class="form-group"><label>Biaya Tol (Rp/km)</label><input type="number" step="any" id="paramBiayaTol" value="1000" min="0"/></div>
+                  </div>
+                  <div class="form-group"><label>Tambahan Waktu Gerbang (menit)</label><input type="number" step="any" id="paramGerbangTol" value="10" min="0"/></div>
+                  <div class="chunk-info" id="tolChunkInfo">
+                    📊 <b>GraphHopper maksimal 5 titik per request.</b><br>
+                    Total titik yang akan diproses: <b id="tolChunkTotal">0</b> titik<br>
+                    Akan dikirim dalam <b id="tolChunkRequests">0</b> request otomatis.
+                  </div>
+                  <div class="info-box" style="margin-top:8px;font-size:11px;">💡 API key gratis di <a href="https://graphhopper.com/dashboard/#/register" target="_blank" rel="noopener">graphhopper.com</a></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="card" style="position:sticky;bottom:16px;z-index:40;">
+          <div class="card-body" style="padding:14px 18px;">
+            <button class="btn btn-primary btn-full" id="btnHitung" style="padding:14px;font-size:14px;">🚀 Hitung Rute & Buat Jalur Baru</button>
+            <div class="progress-bar hidden" id="progressWrap"><div class="progress-fill" id="progressBar"></div></div>
+            <div id="hitungStatus" style="margin-top:8px;"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- PAGE: HASIL -->
+      <div class="page-view" id="page-hasil">
+        <div class="empty-state" id="emptyState">
+          <div class="icon">📊</div>
+          <h3>Belum ada hasil optimasi</h3>
+          <p>Buka halaman <b>Optimasi Rute</b>, upload data toko, lalu klik <b>Hitung Rute</b>.</p>
+          <button class="btn btn-primary" style="margin-top:16px;" onclick="switchPage('optimasi')">➡️ Ke Optimasi Rute</button>
+        </div>
+        <div class="hidden" id="hasilContent">
+          <div id="tolNotifBanner"></div>
+          <div id="earlyStartBanner"></div>
+          <div class="card">
+            <div class="card-header"><h3>📊 Hasil Rute Optimal</h3><span class="sub" id="statMode">—</span></div>
+            <div class="card-body">
+              <div class="stat-grid">
+                <div class="stat-card"><div class="st-label">Total Jarak</div><div class="st-value" id="statJarak">—</div></div>
+                <div class="stat-card"><div class="st-label">Waktu di Jalan</div><div class="st-value" id="statWaktuTempuh">—</div></div>
+                <div class="stat-card"><div class="st-label">Total Operasional</div><div class="st-value" id="statWaktuTotal">—</div></div>
+                <div class="stat-card green"><div class="st-label">Jumlah Toko</div><div class="st-value" id="statToko">—</div></div>
+                <div class="stat-card orange"><div class="st-label">Hemat vs NN</div><div class="st-value" id="statHemat">—</div></div>
+                <div class="stat-card req"><div class="st-label">Request Jam</div><div class="st-value" id="statReqCount">—</div></div>
+              </div>
+              <div class="stat-grid" style="margin-top:12px;">
+                <div class="stat-card purple"><div class="st-label">Jam Berangkat</div><div class="st-value" id="statJamBerangkat">—</div></div>
+                <div class="stat-card purple"><div class="st-label">Perkiraan Kembali</div><div class="st-value" id="statJamKembali">—</div></div>
+                <div class="stat-card orange"><div class="st-label">Jumlah Hari</div><div class="st-value" id="statHari">—</div></div>
+                <div class="stat-card req"><div class="st-label">Request Paling Awal</div><div class="st-value" id="statReqAwal">—</div></div>
+              </div>
+            </div>
+          </div>
+          <div class="card" id="tolStatCard" style="display:none;">
+            <div class="card-header"><h3>⭐ Statistik Tol</h3></div>
+            <div class="card-body">
+              <div class="stat-grid">
+                <div class="stat-card green"><div class="st-label">Biaya Tol</div><div class="st-value" id="statBiayaTol">—</div></div>
+                <div class="stat-card green"><div class="st-label">Jarak Lewat Tol</div><div class="st-value" id="statJarakTol">—</div></div>
+                <div class="stat-card green"><div class="st-label">Hemat vs Non-Tol</div><div class="st-value" id="statPenghematanTol">—</div></div>
+              </div>
+            </div>
+          </div>
+          <div class="card"><div class="card-header"><h3>🗺️ Peta Rute</h3></div><div id="map" class="map-container"></div></div>
+          <div class="card">
+            <div class="card-header"><h3>📋 Detail Urutan Kunjungan</h3></div>
+            <div class="table-wrap">
+              <table id="tabelHasil"><thead><tr><th>#</th><th>Dari</th><th>Ke</th><th>Jarak</th><th>Waktu</th><th>Kumulatif</th><th>Request</th><th>Jam Sampai</th><th>Koordinat</th></tr></thead><tbody></tbody></table>
+            </div>
+          </div>
+          <div class="card" id="reqListCard" style="display:none;">
+            <div class="card-header"><h3>📦 Daftar Request Jam</h3><span class="sub" id="reqListBadge">—</span></div>
+            <div class="table-wrap">
+              <table id="tabelReqList"><thead><tr><th>Urutan</th><th>Nama Toko</th><th>Jam Request</th><th>Estimasi Sampai</th><th>Selisih</th><th>Status</th></tr></thead><tbody></tbody></table>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-header"><h3>⛽ Perhitungan BBM</h3></div>
+            <div class="card-body">
+              <table style="font-size:12.5px;">
+                <tr><td style="padding:6px 0;color:var(--muted);">Konsumsi BBM</td><td style="text-align:right;font-weight:600;" id="bbmKonsumsi">—</td></tr>
+                <tr><td style="padding:6px 0;color:var(--muted);">Harga BBM</td><td style="text-align:right;font-weight:600;" id="bbmHarga">—</td></tr>
+                <tr><td style="padding:6px 0;color:var(--muted);">Total Jarak</td><td style="text-align:right;font-weight:600;" id="bbmJarak">—</td></tr>
+                <tr><td style="padding:6px 0;color:var(--muted);">Kebutuhan BBM</td><td style="text-align:right;font-weight:600;" id="bbmLiter">—</td></tr>
+                <tr style="border-top:2px solid var(--border);"><td style="padding:10px 0;font-weight:700;">Estimasi Biaya</td><td style="text-align:right;font-weight:800;color:var(--warning);font-size:15px;" id="bbmBiaya">—</td></tr>
+              </table>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-header"><h3>🧾 Rincian Waktu Operasional</h3></div>
+            <div class="card-body">
+              <table style="font-size:12.5px;">
+                <tr><td style="padding:6px 0;color:var(--muted);">Waktu tempuh non-tol</td><td style="text-align:right;font-weight:600;" id="rincianTempuh">—</td></tr>
+                <tr id="rincianBarisTol" style="display:none;"><td style="padding:6px 0;color:var(--muted);">Waktu tempuh tol</td><td style="text-align:right;font-weight:600;" id="rincianTempuhTol">—</td></tr>
+                <tr id="rincianBarisGerbang" style="display:none;"><td style="padding:6px 0;color:var(--muted);">Waktu gerbang tol</td><td style="text-align:right;font-weight:600;" id="rincianGerbang">—</td></tr>
+                <tr><td style="padding:6px 0;color:var(--muted);">Bongkar/muat (<span id="rincianJumlahToko">—</span> toko)</td><td style="text-align:right;font-weight:600;" id="rincianBongkar">—</td></tr>
+                <tr><td style="padding:6px 0;color:var(--muted);">Istirahat driver (<span id="rincianJumlahIstirahat">—</span>x)</td><td style="text-align:right;font-weight:600;" id="rincianIstirahat">—</td></tr>
+                <tr><td style="padding:6px 0;color:var(--muted);">Persiapan</td><td style="text-align:right;font-weight:600;" id="rincianPersiapan">—</td></tr>
+                <tr style="border-top:2px solid var(--border);"><td style="padding:10px 0;font-weight:700;">Total Operasional</td><td style="text-align:right;font-weight:800;color:var(--warning);font-size:15px;" id="rincianTotal">—</td></tr>
+              </table>
+            </div>
+          </div>
+          <div class="card"><div class="card-body"><button class="btn btn-success btn-full" id="btnDownload">⬇️ Download Hasil Excel (5 Sheet)</button></div></div>
+        </div>
+      </div>
+
+      <!-- PAGE: ANIMASI -->
+      <div class="page-view" id="page-animasi">
+        <div class="anim-tabs">
+          <button class="anim-tab active" data-anim-tab="jalur">🛣️ Dari Jalur Tersimpan</button>
+          <button class="anim-tab" data-anim-tab="tracker">📡 Dari File Tracker</button>
+        </div>
+        <div class="anim-sub active" id="animSub-jalur">
+          <div class="card">
+            <div class="card-header"><h3>🎬 Animasi Rute Perjalanan</h3><span class="sub" id="animInfoBadge">Pilih jalur tersimpan</span></div>
+            <div class="card-body">
+              <div class="info-box" style="margin-bottom:14px;">💡 Animasi memutar perjalanan kendaraan mengikuti koordinat dan waktu. Atur kecepatan animasi sesuai keinginan.</div>
+              <div class="row">
+                <div class="form-group" style="flex:2;"><label>Pilih Jalur Tersimpan</label><select id="animJalurSelect"></select></div>
+                <div class="form-group" style="flex:1;">
+                  <label>Kecepatan Animasi</label>
+                  <div style="display:flex;align-items:center;gap:10px;">
+                    <input type="range" id="animSpeed" min="1" max="100" value="30" step="1" style="flex:1;">
+                    <span class="anim-speed-badge" id="animSpeedBadge">30x</span>
+                  </div>
+                </div>
+              </div>
+              <div class="anim-info-grid" style="margin-top:12px;">
+                <div class="anim-info-card"><div class="ai-label">Jarak</div><div class="ai-value" id="aiJarak">—</div></div>
+                <div class="anim-info-card"><div class="ai-label">Jumlah Toko</div><div class="ai-value" id="aiToko">—</div></div>
+                <div class="anim-info-card"><div class="ai-label">Durasi Simulasi</div><div class="ai-value" id="aiDurasi">—</div></div>
+                <div class="anim-info-card"><div class="ai-label">Waktu Tiba</div><div class="ai-value" id="aiWaktuTiba">—</div></div>
+                <div class="anim-info-card"><div class="ai-label">Toko Terakhir</div><div class="ai-value" id="aiTokoTerakhir" style="font-size:13px;">—</div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="anim-sub" id="animSub-tracker">
+          <div class="card">
+            <div class="card-header"><h3>📡 Import File Tracker Sopir</h3><span class="sub">Format: .xlsx / .xls / .csv</span></div>
+            <div class="card-body">
+              <div class="info-box" style="margin-bottom:14px;">💡 Import file dari alat tracker GPS. Kolom wajib: <b>lat</b> &amp; <b>lon</b>. Opsional: <b>time</b>, <b>speed</b>, <b>address</b>.</div>
+              <div class="drop-zone" id="trackerDropZone">
+                <input type="file" id="trackerFileInput" accept=".xlsx,.xls,.csv">
+                <div class="dz-icon">📡</div>
+                <div class="dz-title">Klik atau drag & drop file tracker</div>
+                <div class="dz-sub">Dari alat GPS tracker sopir</div>
+              </div>
+              <div id="trackerSheetPicker" class="sheet-picker hidden">
+                <div class="sp-title">📋 Pilih Sheet yang Akan Diproses</div>
+                <div class="sheet-list" id="trackerSheetList"></div>
+                <button class="btn btn-primary btn-full" id="trackerBtnProsesSheet" style="margin-top:6px;">▶️ Proses Sheet Terpilih</button>
+              </div>
+              <div id="trackerFileInfo"></div>
+              <div class="row" style="margin-top:14px;">
+                <div class="form-group" style="flex:1;">
+                  <label>Kecepatan Animasi</label>
+                  <div style="display:flex;align-items:center;gap:10px;">
+                    <input type="range" id="trackerSpeed" min="1" max="100" value="30" step="1" style="flex:1;">
+                    <span class="anim-speed-badge" id="trackerSpeedBadge">30x</span>
+                  </div>
+                </div>
+                <div class="form-group" style="flex:0 0 auto;display:flex;align-items:flex-end;gap:8px;">
+                  <button class="btn btn-danger btn-sm" id="trackerBtnClear">🗑️ Bersihkan</button>
+                </div>
+              </div>
+              <div class="anim-info-grid" style="margin-top:12px;">
+                <div class="anim-info-card"><div class="ai-label">Jumlah Titik</div><div class="ai-value" id="trkPoints">—</div></div>
+                <div class="anim-info-card"><div class="ai-label">Jarak</div><div class="ai-value" id="trkJarak">—</div></div>
+                <div class="anim-info-card"><div class="ai-label">Durasi</div><div class="ai-value" id="trkDurasi">—</div></div>
+                <div class="anim-info-card"><div class="ai-label">Waktu Mulai</div><div class="ai-value" id="trkMulai" style="font-size:12px;">—</div></div>
+                <div class="anim-info-card"><div class="ai-label">Waktu Selesai</div><div class="ai-value" id="trkSelesai" style="font-size:12px;">—</div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="card" style="position:relative;">
+          <div class="card-header"><h3>🗺️ Peta Animasi</h3><span class="sub" id="animMapBadge">—</span></div>
+          <div id="mapAnimasi" style="height:520px;"></div>
+          <div class="anim-controls">
+            <button class="anim-btn play" id="animBtnPlay">▶️ Play</button>
+            <button class="anim-btn pause" id="animBtnPause" style="display:none;">⏸️ Pause</button>
+            <button class="anim-btn reset" id="animBtnReset">🔄 Reset</button>
+            <div class="anim-slider-wrap"><input type="range" id="animProgress" min="0" max="1000" value="0"></div>
+            <span class="anim-speed-badge" id="animProgressBadge">0%</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- PAGE: JALUR -->
+      <div class="page-view" id="page-jalur">
+        <div class="card"><div class="card-header"><h3>🛣️ Jalur Baru Tersimpan</h3><span class="sub" id="jalurCountBadge">0 jalur</span></div><div class="card-body" id="jalurList"></div></div>
+        <div class="card"><div class="card-header"><h3>🗺️ Preview Peta Jalur</h3><span class="sub" id="jalurPreviewBadge">—</span></div><div id="mapJalur" class="map-container"></div></div>
+      </div>
+
+      <!-- PAGE: KELOLA -->
+      <div class="page-view" id="page-kelola">
+        <div class="card">
+          <div class="card-header"><h3>🏪 Kelola Toko Manual</h3></div>
+          <div class="card-body">
+            <div class="row">
+              <div class="form-group"><label>Nama Toko</label><input id="manage-nama" placeholder="Nama toko"/></div>
+              <div class="form-group"><label>Latitude</label><input id="manage-lat" placeholder="-6.9"/></div>
+              <div class="form-group"><label>Longitude</label><input id="manage-lon" placeholder="106.9"/></div>
+            </div>
+            <button class="btn btn-primary" id="btnManageAdd">➕ Tambah Toko</button>
+            <div id="manageList" style="margin-top:16px;max-height:500px;overflow-y:auto;"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- PAGE: EXPORT -->
+      <div class="page-view" id="page-export">
+        <div class="card">
+          <div class="card-header"><h3>🌍 Export Jalur Tersimpan</h3></div>
+          <div class="card-body">
+            <div class="form-group"><label>Pilih Jalur</label><select id="exportJalurSelect"></select></div>
+            <div class="row">
+              <div><button class="btn btn-success btn-full" id="btnExportKML">🗺️ Download KML</button><div class="info-box" style="margin-top:8px;font-size:11px;">Google My Maps / Earth</div></div>
+              <div><button class="btn btn-primary btn-full" id="btnExportGeoJSON">🌐 Download GeoJSON</button><div class="info-box" style="margin-top:8px;font-size:11px;">QGIS / ArcGIS</div></div>
+            </div>
+            <hr class="divider">
+            <label>Backup Semua Data</label>
+            <button class="btn btn-warning btn-full" id="btnExportJSON">💾 Backup (JSON)</button>
+            <div class="info-box" style="margin-top:8px;font-size:11px;">Termasuk: konfigurasi, toko, jalur, rute manual, dan data GPS.</div>
+            <hr class="divider">
+            <label>Restore dari Backup</label>
+            <input type="file" id="importJSONFile" accept=".json" style="margin-bottom:8px;"/>
+            <div class="info-box warn" style="font-size:11px;">⚠️ Akan mengganti semua data saat ini.</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- PAGE: ODOO TRANSPORT SCHEDULING (isolated to prevent CSS/JS collisions) -->
+      <div class="page-view" id="page-odoo">
+        <div class="card" style="margin-bottom:12px;">
+          <div class="card-body" style="padding:12px 16px;">
+            <b>Modul Odoo Transport Scheduling</b>
+            <div style="font-size:12px;color:var(--muted);margin-top:3px;">Impor export Transport Scheduling Odoo, pilih SCH, optimasi urutan kunjungan, lihat peta dan ekspor Excel.</div>
+          </div>
+        </div>
+        <iframe id="odooModuleFrame" title="Odoo Transport Scheduling" style="display:block;width:100%;height:calc(100vh - 185px);min-height:780px;border:1px solid var(--border);border-radius:12px;background:#f3f6fb;" loading="lazy"></iframe>
+      </div>
+
+    </div>
+  </main>
+</div>
+
+<script src="js/app.js"></script>
+
+</body>
+</html>
