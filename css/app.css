@@ -320,3 +320,9 @@ tbody tr:hover { background:var(--tint); }
   .page-body { padding:14px; }
   .top-header { padding:12px 14px; }
 }
+
+/* Halaman Odoo: iframe mengisi sisa layar, tanpa scroll halaman ganda */
+.page-body:has(#page-odoo.active) { padding-bottom:14px; }
+#page-odoo.active { display:flex; flex-direction:column; }
+#page-odoo .card { margin-bottom:10px; }
+#odooModuleFrame{flex:none;height:calc(100vh - 150px);min-height:560px;}
