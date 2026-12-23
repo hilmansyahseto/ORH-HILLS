@@ -155,7 +155,7 @@ function parseRows(rows){
   });
  });
  groups.forEach(g=>{
-  const seen=new Set();g.stops=g.stops.filter(s=>{let k=[s.type,s.name,s.lat,s.lng].join('|');if(seen.has(k))return false;seen.add(k);return true});
+  const kept=[],seenMap=new Map();g.stops.forEach(s=>{const k=[s.type,s.name,s.lat,s.lng].join('|');if(seenMap.has(k)){seenMap.get(k).lines++;return}s.lines=1;seenMap.set(k,s);kept.push(s)});g.stops=kept;
   g.valid=g.stops.filter(s=>s.lat!==null&&s.lng!==null&&s.lat>=-90&&s.lat<=90&&s.lng>=-180&&s.lng<=180);
   g.missing=g.stops.length-g.valid.length;
  });
@@ -489,7 +489,7 @@ async function optimizeSchedule(g,st,modeRute){
    if(arrival<jamBukaToko+(hariKe-1)*1440){wait=jamBukaToko+(hariKe-1)*1440-arrival;arrival+=wait}
   }
   waktuSekarangMenit=arrival+bongkarPerTokoMenit;kumulatifMenit+=segDurMenit+wait+bongkarPerTokoMenit;totalJamJalan+=segDurMenit/60;totalWaktuTunggu+=wait;
-  hasilRute.push({dari:activeRestOrigin?activeRestOrigin.name:(prevIdx===0?'🏭 Pabrik':toko[prevIdx-1].nama),ke:t.nama,lat:t.lat,lon:t.lon,jarak:segDistKm,durasi:segDurMenit*60,kumulatifDetik:kumulatifMenit*60,jamSampai:arrival,tipe:'toko',isFirst:false,hari:hariKe,jamRequest:'',waktuTunggu:wait,tokoIdx:idx,estimasiDariTitikIstirahat:!!activeRestOrigin});
+  hasilRute.push({dari:activeRestOrigin?activeRestOrigin.name:(prevIdx===0?'🏭 Pabrik':toko[prevIdx-1].nama),ke:t.nama,lat:t.lat,lon:t.lon,jarak:segDistKm,durasi:segDurMenit*60,kumulatifDetik:kumulatifMenit*60,jamSampai:arrival,tipe:'toko',isFirst:false,hari:hariKe,jamRequest:'',waktuTunggu:wait,tokoIdx:idx,jenis:t.ref.type,jumlahBaris:t.ref.lines,estimasiDariTitikIstirahat:!!activeRestOrigin});
   urutanSelesai.push(idx);prevIdx=idx;activeRestOrigin=null;
  }
  multiHariLog.push({hari:hariKe,mulai:menitKeHHMM(hariKe===1?jamBerangkatMenitEfektif:jamMulaiMenit),selesai:menitKeHHMM(waktuSekarangMenit),tokoSelesai:urutanSelesai.length,tokoTotal:n,istirahatDi:'-'});
@@ -546,7 +546,7 @@ async function optimizeSchedule(g,st,modeRute){
   missing:g.missing,engine,legs:[],schedule,geometry:null,routeError,days:hariKe,
   returnInfo:{day:hariKe,time:menitKeHHMM(jamKembaliMenit),minute:jamKembaliMenit},
   overLimit:hariKe>st.maxDays,storeCount:n,
-  mapLines:lines,mapPoints:titikRute,restMarkers,multiHariLog,
+  mapLines:lines,mapPoints:titikRute,restMarkers,multiHariLog,legDetail:hasilRute,
   detail:{modeRute,pakaiOSRM,pakaiTol,pakaiGraphHopper,ghError,jarakTolTotal,biayaTolTotal,literBBM,biayaBBM,konsumsiBBM,hargaBBM,
    nnDist:nnDist/1000,hemat:Math.max(0,nnDist/1000-totalDist),istirahatKali:istirahatSudahDiambil,istirahatMenit,persiapanMenit,bongkarTotalMenit:bongkarDetik/60,tungguMenit:totalWaktuTunggu,jamBerangkat:menitKeHHMM(jamBerangkatMenitEfektif)}
  };
@@ -649,7 +649,22 @@ function snapshotGlCanvas(){
   setTimeout(take,3000);
  });
 }
-function compositeMapWithMarkers(g,r,snap){
+function resolveMarkerOverlaps(pts,minD){
+ const q=pts.map(p=>({x:p.x,y:p.y}));
+ for(let it=0;it<120;it++){
+  let moved=false;
+  for(let i=0;i<q.length;i++)for(let j=i+1;j<q.length;j++){
+   let dx=q[j].x-q[i].x,dy=q[j].y-q[i].y,d=Math.hypot(dx,dy);
+   if(d>=minD)continue;
+   if(d<0.5){const a=i*2.39996;dx=Math.cos(a);dy=Math.sin(a);d=1}
+   const push=(minD-d)/2+0.5;const ux=dx/d,uy=dy/d;
+   q[i].x-=ux*push;q[i].y-=uy*push;q[j].x+=ux*push;q[j].y+=uy*push;moved=true;
+  }
+  if(!moved)break;
+ }
+ return q;
+}
+function compositeMapWithMarkers(g,r,snap,framing){
  if(!snap)return null;
  const size=map.getSize(),scale=snap.scale;
  const comp=document.createElement('canvas');
@@ -663,7 +678,12 @@ function compositeMapWithMarkers(g,r,snap){
   if(!l.coords||l.coords.length<2)return;
   ctx.save();ctx.beginPath();
   l.coords.forEach((c,i)=>{const p=P(c[0],c[1]);i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y)});
-  ctx.strokeStyle=l.color;ctx.globalAlpha=l.opacity;ctx.lineWidth=l.weight*scale;ctx.lineJoin='round';ctx.lineCap='round';
+  ctx.lineJoin='round';ctx.lineCap='round';
+  if(!l.dash){ // outline putih agar jalur tetap terlihat di atas peta
+   ctx.strokeStyle='#ffffff';ctx.globalAlpha=0.9;ctx.lineWidth=(l.weight+3)*scale;ctx.stroke();
+   ctx.beginPath();l.coords.forEach((c,i)=>{const p=P(c[0],c[1]);i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y)});
+  }
+  ctx.strokeStyle=l.color;ctx.globalAlpha=l.opacity;ctx.lineWidth=(l.dash?l.weight:l.weight+1)*scale;
   if(l.dash)ctx.setLineDash(l.dash.split(',').map(v=>Number(v)*scale));
   ctx.stroke();ctx.restore();
  });
@@ -686,14 +706,32 @@ function compositeMapWithMarkers(g,r,snap){
  });
  // toko bernomor urut (hijau, sama dengan Optimasi Rute)
  (r.order||[]).forEach((s,i)=>{
-  const p=P(s.lat,s.lng),rad=14*scale;
+  const p=P(s.lat,s.lng),rad=7*scale;
   ctx.save();ctx.shadowColor='rgba(0,0,0,.4)';ctx.shadowBlur=4*scale;
   ctx.beginPath();ctx.arc(p.x,p.y,rad,0,Math.PI*2);ctx.fillStyle='#059669';ctx.fill();ctx.restore();
   ctx.beginPath();ctx.arc(p.x,p.y,rad-scale,0,Math.PI*2);ctx.strokeStyle='#fff';ctx.lineWidth=2*scale;ctx.stroke();
-  ctx.fillStyle='#fff';ctx.font=`bold ${12*scale}px Inter, system-ui, Arial, sans-serif`;ctx.textAlign='center';ctx.textBaseline='middle';
-  ctx.fillText(String(i+1),p.x,p.y+0.5*scale);
+  ctx.fillStyle='#fff';ctx.font=`bold ${8*scale}px Inter, system-ui, Arial, sans-serif`;ctx.textAlign='center';ctx.textBaseline='middle';
+  ctx.fillText(String(i+1),p.x,p.y+0.4*scale);
  });
+ if(framing&&framing.outside&&framing.outside.length){
+  const txt=`⚠ ${framing.outside.length} titik di luar area peta (nomor urut ${framing.outside.join(', ')}). Periksa koordinatnya di data sumber.`;
+  ctx.font=`bold ${11*scale}px Inter, system-ui, Arial, sans-serif`;ctx.textAlign='left';ctx.textBaseline='top';
+  const w=ctx.measureText(txt).width+16*scale;
+  ctx.fillStyle='rgba(180,83,9,.92)';roundRectPath(ctx,8*scale,8*scale,w,24*scale,6*scale);ctx.fill();
+  ctx.fillStyle='#fff';ctx.fillText(txt,16*scale,14*scale);
+ }
  return comp.toDataURL('image/png');
+}
+function captureFraming(g,r){
+ const st=getSettings();
+ if(!r||!r.order||!r.order.length||!Number.isFinite(st.depot.lat)||!Number.isFinite(st.depot.lng))return null;
+ const dep=[st.depot.lat,st.depot.lng];
+ const pts=r.order.map((s,i)=>({no:i+1,ll:[s.lat,s.lng],d:haversine(dep[0],dep[1],s.lat,s.lng)}));
+ const ds=pts.map(p=>p.d).sort((a,b)=>a-b);
+ const med=ds[Math.floor(ds.length/2)]||0;
+ const limit=Math.max(15,med*4);
+ const inside=pts.filter(p=>p.d<=limit),outside=pts.filter(p=>p.d>limit);
+ return {bounds:L.latLngBounds([dep,...inside.map(p=>p.ll)]),outside:outside.map(p=>p.no)};
 }
 async function captureScheduleMap(g,r){
  if(!r)return null;
@@ -701,10 +739,16 @@ async function captureScheduleMap(g,r){
  await sleep(250);
  ensureMap();
  drawMap(g,r,{animate:false,noDelay:true});
+ map.invalidateSize();
+ const framing=captureFraming(g,r);
  await sleep(400);
+ // framing diterapkan setelah semua pengaturan tampilan selesai, supaya tidak tertimpa
+ map.invalidateSize();
+ if(framing&&map.getSize().x)map.fitBounds(framing.bounds,{animate:false,maxZoom:15,padding:[30,30]});
+ await sleep(300);
  await waitGlIdle();
  await sleep(500);
- try{const snap=await snapshotGlCanvas();return compositeMapWithMarkers(g,r,snap)}
+ try{const snap=await snapshotGlCanvas();return compositeMapWithMarkers(g,r,snap,framing)}
  catch(e){console.warn('Komposit peta gagal',e);return null}
 }
 
@@ -786,83 +830,137 @@ async function loadFile(file){
   const anomalyCount=schedules.reduce((a,g)=>a+(g.anomalies?.length||0),0);notify(`Berhasil membaca ${schedules.length} SCH. ${schedules.reduce((a,g)=>a+g.valid.length,0)} titik valid dihitung; ${schedules.reduce((a,g)=>a+g.missing,0)} titik tanpa koordinat dilewati; ${anomalyCount} temuan diperiksa. Lihat sheet Anomali Data pada Excel.`);
  }catch(e){notify('Gagal membaca file: '+e.message,true);console.error(e)}
 }
+/* ---------- Helper export Excel (layout mengikuti contoh HASIL_RUTE) ---------- */
+const XL_DEPOT_LABEL='PABRIK (START/FINISH)';
+const XL_STRATEGI={optimal:'OPTIMAL',terdekat:'TERDEKAT',terjauh:'TERJAUH',terdekat_opt:'TERDEKAT + 2-OPT',waktu_tersingkat:'WAKTU TERSINGKAT',source:'URUTAN DATA ASLI'};
+function xlEtiketTitik(name,type){const n=String(name||'').trim();if(!n)return '';if(/^\[/.test(n)||!type)return n;return `[${type}] ${n}`}
+function xlR1(v){return Math.round((Number(v)||0)*10)/10}
+function xlR2(v){return Math.round((Number(v)||0)*100)/100}
+function xlGmapsUrl(pts){return 'https://www.google.com/maps/dir/'+pts.map(p=>`${p[0]},${p[1]}`).join('/')}
+const XL_HDR_FILL={type:'pattern',pattern:'solid',fgColor:{argb:'FFD9E1F2'}};
+const XL_LINK_FONT={color:{argb:'FF0563C1'},underline:true};
+
 async function exportExcel(){
  if(!schedules.length)return;
  if(!window.ExcelJS){notify('Library ExcelJS tidak termuat. Periksa koneksi internet lalu coba lagi.',true);return}
  const btn=$('exportXlsx');btn.disabled=true;btn.textContent='Membuat Excel + peta...';
  try{
-  const wb=new ExcelJS.Workbook();wb.creator='Route Transport Optimizer';wb.created=new Date();
-  const summary=wb.addWorksheet('Ringkasan',{views:[{state:'frozen',ySplit:4}]});
-  summary.addRow(['RINGKASAN RENCANA PENGIRIMAN']);
-  summary.addRow([`Strategi: ${$('strategy').selectedOptions[0].text} | Kecepatan: ${getSettings().speed} km/jam | Bongkar: ${getSettings().service} mnt/toko`]);
-  summary.addRow([`Tanggal ekspor: ${new Date().toLocaleString('id-ID')}`]);
-  summary.addRow([]);
-  summary.addRow(['No','SCH','Rute','Titik Terbaca','Total Odoo','Toko (Odoo)','Jarak (km)','Waktu Jalan','Waktu Total','Estimasi Hari','Kembali Pabrik','Tanpa Koordinat']);
-  schedules.forEach((g,i)=>{
-   let r=results[g.id];
-   summary.addRow([i+1,g.id,g.route,g.stops.length,g.total,g.count,r?Number(r.distance.toFixed(2)):'',r?minsText(r.drive):'',r?minsText(r.total):'',r?r.days:'',r?`Hari ${r.returnInfo?.day||r.days} ${r.returnInfo?.time||''}`:'',g.missing]);
+  const modeKey=$('strategy').value,stratLabel=XL_STRATEGI[modeKey]||modeKey.toUpperCase();
+  const st=getSettings();
+  const depotLL=[st.depot.lat,st.depot.lng];
+  const sheetNames=schedules.map((g,i)=>(String(g.id||'')||`SCH_${i+1}`).replace(/[\\/?*[\]:]/g,'_').slice(0,31));
+  const data=schedules.map((g,i)=>{
+   const r=results[g.id]||null;
+   const legs=r?(r.legDetail||[]):[];
+   const driveMin=legs.reduce((a,h)=>a+(Number(h.durasi)||0),0)/60;
+   const n=r?(r.schedule||[]).length:0;
+   return {g,r,legs,sheet:sheetNames[i],driveMin,bongkarMin:n*st.service};
   });
-  summary.getRow(5).font={bold:true,color:{argb:'FFFFFFFF'}};
-  summary.getRow(5).fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF1E3A5F'}};
-  summary.columns=[{width:7},{width:20},{width:28},{width:14},{width:14},{width:14},{width:14},{width:16},{width:18},{width:13},{width:22},{width:16}];
-  summary.autoFilter={from:{row:5,column:1},to:{row:5,column:12}};
 
-  let mapCount=0;
-  for(let idx=0;idx<schedules.length;idx++){
-   const g=schedules[idx],r=results[g.id];
-   const safeName=(g.id||`SCH_${idx+1}`).replace(/[\\/?*[\]:]/g,'_').slice(-27)||`SCH_${idx+1}`;
-   const ws=wb.addWorksheet(safeName);
-   ws.addRow([`RENCANA PENGIRIMAN & RUTE - ${g.id}`]);
-   ws.addRow([`Rute: ${g.route||'—'}`]);
-   ws.addRow([`Jumlah titik: ${g.stops.length} | Koordinat valid: ${g.valid.length} | Tanpa koordinat: ${g.missing}`]);
-   ws.addRow([`Total jarak: ${r?fmt(r.distance)+' km':'belum dihitung'} | Waktu jalan: ${r?minsText(r.drive):'—'} | Waktu total: ${r?minsText(r.total):'—'} | Estimasi: ${r?r.days+' hari':'—'}`]);
-   ws.addRow([`Kembali ke pabrik: ${r?`Hari ${r.returnInfo?.day||r.days}, ${r.returnInfo?.time||'—'}`:'—'}`]);
-   ws.addRow([]);
-   ws.addRow(['Urutan','Hari','Jam Tiba','Jam Berangkat','Nama Titik','Jenis','Latitude','Longitude','Jarak Leg (km)','Jarak Kumulatif (km)','Status']);
+  const wb=new ExcelJS.Workbook();wb.creator='Route Transport Optimizer';wb.created=new Date();
+
+  /* ===== Ringkasan ===== */
+  const summary=wb.addWorksheet('Ringkasan');
+  summary.getCell('A1').value='RINGKASAN RENCANA PENGIRIMAN';summary.getCell('A1').font={bold:true,size:14};
+  summary.getCell('A2').value=`Strategi: ${stratLabel} | Kecepatan: ${st.speed.toFixed(1)} km/jam | Bongkar: ${st.service} mnt/toko. Klik nomor SCH untuk membuka sheet-nya.`;
+  summary.addRow([]);
+  const hdrRow=summary.addRow(['No','SCH (Sheet)','Rute','Toko','Jarak (km)','Waktu Jalan (jam)','Jalan + Bongkar (jam)','Hari','Tanpa Koordinat']);
+  hdrRow.font={bold:true};hdrRow.eachCell(c=>{c.fill=XL_HDR_FILL});
+  let tToko=0,tJarak=0,tDrive=0,tTotal=0,tMiss=0;
+  data.forEach((x,i)=>{
+   const {g,r}=x;
+   const drvH=r?x.driveMin/60:0,totH=r?(x.driveMin+x.bongkarMin)/60:0;
+   const row=summary.addRow([i+1,{text:x.sheet,hyperlink:`#'${x.sheet}'!A1`},g.route||'',g.valid.length,r?xlR2(r.distance):'',r?xlR1(drvH):'',r?xlR1(totH):'',r?r.days:'',g.missing]);
+   row.getCell(2).font=XL_LINK_FONT;
+   tToko+=g.valid.length;tMiss+=g.missing;
+   if(r){tJarak+=r.distance;tDrive+=drvH;tTotal+=totH}
+  });
+  const totRow=summary.addRow(['TOTAL','','',tToko,xlR2(tJarak),xlR1(tDrive),xlR1(tTotal),'',tMiss]);
+  totRow.font={bold:true};
+  [6,24,36,12,14,16,20,10,16].forEach((w,i)=>{summary.getColumn(i+1).width=w});
+
+  /* ===== Satu sheet per SCH ===== */
+  for(let idx=0;idx<data.length;idx++){
+   const {g,r,legs}=data[idx];
+   const ws=wb.addWorksheet(data[idx].sheet);
+   ws.getCell('A1').value=`RENCANA PENGIRIMAN & RUTE - ${g.id}`;ws.getCell('A1').font={bold:true,size:14};
+   ws.getCell('A4').value=`RUTE: ${g.route||'—'}`;
+   for(let c=1;c<=12;c++){ws.getCell(4,c).fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF1F4E78'}};ws.getCell(4,c).font={bold:true,color:{argb:'FFFFFFFF'}}}
+   ws.getCell('A5').value=`No. Jadwal: ${g.id} | Total (Odoo): ${g.total||'—'} | Toko (Odoo): ${g.count||'—'} | Toko unik (koordinat): ${g.valid.length} | Tanpa koordinat: ${g.missing} | Strategi: ${stratLabel}`;
+   ws.getCell('A5').font={bold:true};
    if(r){
-    ws.addRow(['START','1',getSettings().start,'','PABRIK','Depot',getSettings().depot.lat,getSettings().depot.lng,0,0,'Berangkat']);
-    (r.schedule||[]).forEach((x,i)=>ws.addRow([i+1,x.day,x.time,x.departTime,x.stop.name,x.stop.type,x.stop.lat,x.stop.lng,Number(x.leg.toFixed(2)),Number(x.cumulative.toFixed(2)),x.late?'Lewat jam tutup':'Sesuai jadwal']));
-    ws.addRow(['FINISH',r.returnInfo?.day||r.days,r.returnInfo?.time||'','','PABRIK','Depot',getSettings().depot.lat,getSettings().depot.lng,'',Number(r.distance.toFixed(2)),'Kembali ke pabrik']);
-   }
-   ws.getRow(7).font={bold:true,color:{argb:'FFFFFFFF'}};
-   ws.getRow(7).fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF1E3A5F'}};
-   ws.views=[{state:'frozen',ySplit:7}];
-   ws.columns=[{width:11},{width:9},{width:13},{width:15},{width:34},{width:13},{width:14},{width:14},{width:17},{width:21},{width:20},{width:4},{width:18}];
+    const drvH=data[idx].driveMin/60,bongH=data[idx].bongkarMin/60;
+    ws.getCell('A6').value=`TOTAL JARAK: ${xlR1(r.distance)} km | WAKTU JALAN: ${xlR1(drvH)} jam (kec. ${st.speed.toFixed(1)} km/j) | + bongkar ${xlR1(bongH)} jam (${st.service} mnt/toko) = ${xlR1(drvH+bongH)} jam total`;
+   }else ws.getCell('A6').value='Belum dihitung';
+   ws.getCell('A6').font={bold:true};
+   ws.getCell('A8').value='LINK GOOGLE MAPS (klik untuk membuka; rute dibagi per maks 10 titik agar tidak terpotong)';
+   ws.getCell('A8').font={bold:true};
+
+   // link Google Maps per bagian (maks 10 titik, overlap 1 titik seperti contoh)
+   let lastLinkRow=8;
    if(r){
-    notify(`Menyiapkan peta untuk Excel ${idx+1}/${schedules.length}: ${g.id}`);
-    const dataUrl=await captureScheduleMap(g,r);
-    if(dataUrl){
-     const imageId=wb.addImage({base64:dataUrl,extension:'png'});
-     ws.addImage(imageId,{tl:{col:12,row:1},br:{col:24,row:27}});
-     ws.getCell('M1').value='SCREENSHOT PETA JALUR (hanya nomor urut pengiriman)';
-     ws.getCell('M1').font={bold:true,size:14,color:{argb:'FF1E3A5F'}};
-     mapCount++;
-    }else{
-     ws.getCell('M1').value='Screenshot peta tidak tersedia (periksa koneksi peta).';
+    const pts=[depotLL,...r.order.map(s=>[s.lat,s.lng]),depotLL];
+    const names=[XL_DEPOT_LABEL,...r.order.map(s=>xlEtiketTitik(s.name,s.type)),XL_DEPOT_LABEL];
+    let part=1;
+    for(let i=0;i<pts.length-1;i+=9){
+     const end=Math.min(i+9,pts.length-1);
+     const txt=`Bagian ${part}: ${names[i]} -> ${names[end]}`;
+     const cell=ws.getCell(9+part-1,1);
+     cell.value={text:txt,hyperlink:xlGmapsUrl(pts.slice(i,end+1))};
+     cell.font=XL_LINK_FONT;
+     lastLinkRow=9+part-1;part++;
+     if(end>=pts.length-1)break;
     }
    }
+
+   // peta: gambar mulai di bawah link, lebar 900 px, tinggi menyesuaikan rasio
+   const imgTop=Math.max(13,lastLinkRow+2);
+   let imgRows=2;
+   if(r){
+    notify(`Menyiapkan peta untuk Excel ${idx+1}/${data.length}: ${g.id}`);
+    const dataUrl=await captureScheduleMap(g,r);
+    if(dataUrl){
+     const sz=map.getSize();const W=900,H=Math.round(W*(sz.y/sz.x));
+     const imageId=wb.addImage({base64:dataUrl,extension:'png'});
+     ws.addImage(imageId,{tl:{col:0,row:imgTop-1},ext:{width:W,height:H}});
+     imgRows=Math.ceil(H/20)+2;
+    }else{
+     ws.getCell(imgTop,1).value='Screenshot peta tidak tersedia (periksa koneksi peta).';
+    }
+   }
+   const tableRow=imgTop+imgRows;
+   while(ws.rowCount<tableRow-1)ws.addRow([]);
+
+   // tabel leg
+   const th=ws.addRow(['Urutan','Dari','Ke','Jarak Leg (km)','Jarak Kumulatif (km)','Waktu Truk (mnt)','Waktu Kumulatif Truk (mnt)','Lat','Lng','Jml Baris','Dokumen','Link Google Maps']);
+   th.font={bold:true};th.eachCell(c=>{c.fill=XL_HDR_FILL});
+   if(r){
+    let prevLabel=XL_DEPOT_LABEL,prevLL=depotLL,cumKm=0,cumMin=0,sumKm=0,sumMin=0;
+    legs.forEach((h,i)=>{
+     const isToko=h.tipe==='toko';
+     const ke=isToko?xlEtiketTitik(h.ke,h.jenis):(h.tipe==='pabrik'?XL_DEPOT_LABEL:String(h.ke||''));
+     const km=Number(h.jarak)||0,mnt=(Number(h.durasi)||0)/60;
+     cumKm+=km;cumMin+=mnt;sumKm+=km;sumMin+=mnt;
+     const to=[h.lat,h.lon];
+     const row=ws.addRow([i+1,prevLabel,ke,xlR2(km),xlR2(cumKm),xlR1(mnt),xlR1(cumMin),h.lat,h.lon,isToko?(h.jumlahBaris||''):'',isToko?(h.jenis||''):'',{text:'Buka rute leg ini',hyperlink:xlGmapsUrl([prevLL,to])}]);
+     row.getCell(12).font=XL_LINK_FONT;
+     prevLabel=ke;prevLL=to;
+    });
+    const tr=ws.addRow(['','','TOTAL',xlR2(sumKm),'',xlR1(sumMin),'','','','','','']);
+    tr.font={bold:true};
+   }
+   [8,36,36,14,16,14,20,11,11,10,40,20].forEach((w,i)=>{ws.getColumn(i+1).width=w});
   }
-  const anomalies=wb.addWorksheet('Anomali Data');
-  anomalies.addRow(['LAPORAN PEMERIKSAAN DATA KOORDINAT']);
-  anomalies.addRow(['Catatan: titik dengan latitude/longitude kosong atau tidak valid tidak dimasukkan ke perhitungan. Longitude negatif otomatis diubah menjadi positif.']);
-  anomalies.addRow([]);
-  anomalies.addRow(['SCH','Baris Sumber','Nama Titik','Jenis','Temuan','Nilai Asli','Perbaikan / Tindakan']);
-  schedules.forEach(g=>(g.anomalies||[]).forEach(a=>anomalies.addRow([g.id,a.row,a.name,a.type,a.issue,a.original,a.corrected])));
-  if(anomalies.rowCount===4)anomalies.addRow(['—','—','—','—','Tidak ada anomali terdeteksi','—','—']);
-  anomalies.getRow(4).font={bold:true,color:{argb:'FFFFFFFF'}};
-  anomalies.getRow(4).fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF1E3A5F'}};
-  anomalies.columns=[{width:22},{width:14},{width:34},{width:14},{width:48},{width:28},{width:42}];
-  anomalies.views=[{state:'frozen',ySplit:4}];
+
   const buffer=await wb.xlsx.writeBuffer();
   const blob=new Blob([buffer],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
   const url=URL.createObjectURL(blob),a=document.createElement('a');
   a.href=url;a.download='HASIL_OPTIMASI_TRANSPORT_SCHEDULING_DENGAN_PETA.xlsx';
   document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
-  notify(`Excel berhasil dibuat. ${mapCount} screenshot peta dimasukkan (hanya menampilkan nomor urut pengiriman).`);
+  notify(`Excel berhasil dibuat: ${data.length} SCH dengan layout sesuai contoh HASIL_RUTE.`);
  }catch(e){console.error(e);notify('Export Excel gagal: '+e.message,true)}
  finally{btn.disabled=false;btn.textContent='Export Excel + Screenshot Peta'}
 }
-
 
 /* ======================= SINKRON PARAMETER DENGAN MENU OPTIMASI RUTE ======================= */
 function requestParentConfig(timeout=1500){
