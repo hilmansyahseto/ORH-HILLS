@@ -705,14 +705,13 @@ function compositeMapWithMarkers(g,r,snap,framing){
   ctx.fillText('🛌',p.x,p.y+0.5*scale);
  });
  // toko bernomor urut (hijau, sama dengan Optimasi Rute)
- const adjPos=resolveMarkerOverlaps((r.order||[]).map(s=>P(s.lat,s.lng)),2*11*scale+4*scale);
  (r.order||[]).forEach((s,i)=>{
-  const p=adjPos[i],rad=11*scale;
+  const p=P(s.lat,s.lng),rad=7*scale;
   ctx.save();ctx.shadowColor='rgba(0,0,0,.4)';ctx.shadowBlur=4*scale;
   ctx.beginPath();ctx.arc(p.x,p.y,rad,0,Math.PI*2);ctx.fillStyle='#059669';ctx.fill();ctx.restore();
   ctx.beginPath();ctx.arc(p.x,p.y,rad-scale,0,Math.PI*2);ctx.strokeStyle='#fff';ctx.lineWidth=2*scale;ctx.stroke();
-  ctx.fillStyle='#fff';ctx.font=`bold ${10*scale}px Inter, system-ui, Arial, sans-serif`;ctx.textAlign='center';ctx.textBaseline='middle';
-  ctx.fillText(String(i+1),p.x,p.y+0.5*scale);
+  ctx.fillStyle='#fff';ctx.font=`bold ${8*scale}px Inter, system-ui, Arial, sans-serif`;ctx.textAlign='center';ctx.textBaseline='middle';
+  ctx.fillText(String(i+1),p.x,p.y+0.4*scale);
  });
  if(framing&&framing.outside&&framing.outside.length){
   const txt=`⚠ ${framing.outside.length} titik di luar area peta (nomor urut ${framing.outside.join(', ')}). Periksa koordinatnya di data sumber.`;
