@@ -705,20 +705,52 @@ function compositeMapWithMarkers(g,r,snap,framing){
   ctx.fillText('🛌',p.x,p.y+0.5*scale);
  });
  // toko bernomor urut (hijau, sama dengan Optimasi Rute)
+ const padatToko=(r.order||[]).length>20;
+ const mRad=(padatToko?5.5:7)*scale,mFont=(padatToko?6.5:8)*scale;
  (r.order||[]).forEach((s,i)=>{
-  const p=P(s.lat,s.lng),rad=7*scale;
+  const p=P(s.lat,s.lng),rad=mRad;
   ctx.save();ctx.shadowColor='rgba(0,0,0,.4)';ctx.shadowBlur=4*scale;
   ctx.beginPath();ctx.arc(p.x,p.y,rad,0,Math.PI*2);ctx.fillStyle='#059669';ctx.fill();ctx.restore();
   ctx.beginPath();ctx.arc(p.x,p.y,rad-scale,0,Math.PI*2);ctx.strokeStyle='#fff';ctx.lineWidth=2*scale;ctx.stroke();
-  ctx.fillStyle='#fff';ctx.font=`bold ${8*scale}px Inter, system-ui, Arial, sans-serif`;ctx.textAlign='center';ctx.textBaseline='middle';
+  ctx.fillStyle='#fff';ctx.font=`bold ${mFont}px Inter, system-ui, Arial, sans-serif`;ctx.textAlign='center';ctx.textBaseline='middle';
   ctx.fillText(String(i+1),p.x,p.y+0.4*scale);
  });
+ // judul rute (pojok kiri atas)
+ {
+  const judul=`${g.id} · ${(r.order||[]).length} toko · ${Number(r.distance||0).toFixed(1)} km`;
+  ctx.font=`bold ${12*scale}px Inter, system-ui, Arial, sans-serif`;ctx.textAlign='left';ctx.textBaseline='top';
+  const w=ctx.measureText(judul).width+16*scale;
+  ctx.fillStyle='rgba(255,255,255,.92)';roundRectPath(ctx,8*scale,8*scale,w,24*scale,6*scale);ctx.fill();
+  ctx.fillStyle='#1f2937';ctx.fillText(judul,16*scale,14*scale);
+ }
+ // catatan titik di luar area (di bawah judul)
  if(framing&&framing.outside&&framing.outside.length){
   const txt=`⚠ ${framing.outside.length} titik di luar area peta (nomor urut ${framing.outside.join(', ')}). Periksa koordinatnya di data sumber.`;
   ctx.font=`bold ${11*scale}px Inter, system-ui, Arial, sans-serif`;ctx.textAlign='left';ctx.textBaseline='top';
   const w=ctx.measureText(txt).width+16*scale;
-  ctx.fillStyle='rgba(180,83,9,.92)';roundRectPath(ctx,8*scale,8*scale,w,24*scale,6*scale);ctx.fill();
-  ctx.fillStyle='#fff';ctx.fillText(txt,16*scale,14*scale);
+  ctx.fillStyle='rgba(180,83,9,.92)';roundRectPath(ctx,8*scale,38*scale,w,24*scale,6*scale);ctx.fill();
+  ctx.fillStyle='#fff';ctx.fillText(txt,16*scale,44*scale);
+ }
+ // legenda (pojok kiri bawah)
+ {
+  const lh=20*scale,lw=190*scale,lx=8*scale,ly=comp.height-8*scale-(3*lh)-12*scale;
+  ctx.fillStyle='rgba(255,255,255,.92)';roundRectPath(ctx,lx,ly,lw,3*lh+12*scale,6*scale);ctx.fill();
+  ctx.font=`${11*scale}px Inter, system-ui, Arial, sans-serif`;ctx.textAlign='left';ctx.textBaseline='middle';ctx.fillStyle='#1f2937';
+  const yPabrik=ly+6*scale+lh/2,yToko=yPabrik+lh,yJalur=yToko+lh;
+  ctx.fillStyle='#dc2626';roundRectPath(ctx,lx+8*scale,yPabrik-6*scale,14*scale,12*scale,3*scale);ctx.fill();
+  ctx.fillStyle='#1f2937';ctx.fillText('Pabrik (start/finish)',lx+30*scale,yPabrik);
+  ctx.fillStyle='#059669';ctx.beginPath();ctx.arc(lx+15*scale,yToko,6*scale,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle='#1f2937';ctx.fillText('Toko (nomor urut kunjungan)',lx+30*scale,yToko);
+  ctx.strokeStyle='#1e40af';ctx.lineWidth=3*scale;ctx.beginPath();ctx.moveTo(lx+6*scale,yJalur);ctx.lineTo(lx+24*scale,yJalur);ctx.stroke();
+  ctx.fillStyle='#1f2937';ctx.fillText('Jalur jalan',lx+30*scale,yJalur);
+ }
+ // atribusi sumber peta (pojok kanan bawah)
+ {
+  const at='© OpenFreeMap © OpenStreetMap contributors';
+  ctx.font=`${9*scale}px Inter, system-ui, Arial, sans-serif`;ctx.textAlign='right';ctx.textBaseline='bottom';
+  const w=ctx.measureText(at).width+10*scale;
+  ctx.fillStyle='rgba(255,255,255,.8)';ctx.fillRect(comp.width-w-4*scale,comp.height-18*scale,w,16*scale);
+  ctx.fillStyle='#374151';ctx.fillText(at,comp.width-8*scale,comp.height-4*scale);
  }
  return comp.toDataURL('image/png');
 }
