@@ -47,6 +47,19 @@ button{border:0;border-radius:9px;padding:10px 15px;background:var(--blue);color
 
 @media(max-width:1050px){.layout{grid-template-columns:1fr}.sidebar{order:2}.kpis{grid-template-columns:repeat(3,1fr)}.toolbar{grid-template-columns:1fr 1fr}}
 @media(max-width:650px){header{padding:14px}.topright{display:none}main{padding:0 10px 24px;margin:12px auto}.toolbar{grid-template-columns:1fr}.kpis{grid-template-columns:1fr 1fr}.detail-head{display:block}.detail-head .tag{margin-top:10px}#map{height:360px}}
+
+
+/* ===== Satu alur scroll: tersusun atas ke bawah, tinggi mengikuti isi ===== */
+.layout{grid-template-columns:1fr!important;gap:14px}
+.sidebar{order:0!important;overflow:visible}
+.settings{margin-bottom:10px}
+.settings>summary{cursor:pointer;list-style:none;display:flex;align-items:center;justify-content:space-between}
+.settings>summary::-webkit-details-marker{display:none}
+.settings>summary::after{content:'▾';color:var(--muted);font-size:12px}
+.settings:not([open])>summary::after{content:'▸'}
+.settings .hint{font-weight:400;margin:0 0 0 6px}
+#schList{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:6px}
+.table-wrap{max-height:none!important;overflow-x:auto;overflow-y:visible}
 </style>
 </head>
 <body>
@@ -68,7 +81,7 @@ button{border:0;border-radius:9px;padding:10px 15px;background:var(--blue);color
 </section>
 <div class="layout">
  <aside class="panel sidebar">
-  <h3 class="section-title">Pengaturan Perjalanan</h3>
+  <details class="settings"><summary class="section-title">Pengaturan Perjalanan <span class="hint">· klik untuk ubah</span></summary>
   <div class="config">
    <div class="field"><label>Latitude Pabrik</label><input id="depotLat" type="text" value="-6.908125"></div>
    <div class="field"><label>Longitude Pabrik</label><input id="depotLng" type="text" value="107.546261"></div>
@@ -81,7 +94,7 @@ button{border:0;border-radius:9px;padding:10px 15px;background:var(--blue);color
    <div class="field"><label>Persiapan (menit)</label><input id="persiapan" type="number" min="0" value="30"></div>
    <div class="field"><label>Istirahat (menit)</label><input id="istirahat" type="number" min="0" value="60"></div>
    <div class="field"><label>Istirahat setelah (jam)</label><input id="istirahatSetelahJam" type="number" step="any" min="0.5" value="4"></div>
-  </div>
+  </div></details>
   <div class="actionrow"><button id="applySettings" class="secondary">Terapkan Pengaturan</button><button id="exportXlsx" class="ghost" disabled>Export Excel + Screenshot Peta</button></div>
   <div class="sch-list"><h3 class="section-title">Daftar Transport Scheduling <span id="schCount" class="pill">0</span></h3><div id="schList"><div class="empty">Impor data untuk melihat daftar SCH.</div></div></div>
  </aside>
@@ -705,20 +718,52 @@ function compositeMapWithMarkers(g,r,snap,framing){
   ctx.fillText('🛌',p.x,p.y+0.5*scale);
  });
  // toko bernomor urut (hijau, sama dengan Optimasi Rute)
+ const padatToko=(r.order||[]).length>20;
+ const mRad=(padatToko?5.5:7)*scale,mFont=(padatToko?6.5:8)*scale;
  (r.order||[]).forEach((s,i)=>{
-  const p=P(s.lat,s.lng),rad=7*scale;
+  const p=P(s.lat,s.lng),rad=mRad;
   ctx.save();ctx.shadowColor='rgba(0,0,0,.4)';ctx.shadowBlur=4*scale;
   ctx.beginPath();ctx.arc(p.x,p.y,rad,0,Math.PI*2);ctx.fillStyle='#059669';ctx.fill();ctx.restore();
   ctx.beginPath();ctx.arc(p.x,p.y,rad-scale,0,Math.PI*2);ctx.strokeStyle='#fff';ctx.lineWidth=2*scale;ctx.stroke();
-  ctx.fillStyle='#fff';ctx.font=`bold ${8*scale}px Inter, system-ui, Arial, sans-serif`;ctx.textAlign='center';ctx.textBaseline='middle';
+  ctx.fillStyle='#fff';ctx.font=`bold ${mFont}px Inter, system-ui, Arial, sans-serif`;ctx.textAlign='center';ctx.textBaseline='middle';
   ctx.fillText(String(i+1),p.x,p.y+0.4*scale);
  });
+ // judul rute (pojok kiri atas)
+ {
+  const judul=`${g.id} · ${(r.order||[]).length} toko · ${Number(r.distance||0).toFixed(1)} km`;
+  ctx.font=`bold ${12*scale}px Inter, system-ui, Arial, sans-serif`;ctx.textAlign='left';ctx.textBaseline='top';
+  const w=ctx.measureText(judul).width+16*scale;
+  ctx.fillStyle='rgba(255,255,255,.92)';roundRectPath(ctx,8*scale,8*scale,w,24*scale,6*scale);ctx.fill();
+  ctx.fillStyle='#1f2937';ctx.fillText(judul,16*scale,14*scale);
+ }
+ // catatan titik di luar area (di bawah judul)
  if(framing&&framing.outside&&framing.outside.length){
   const txt=`⚠ ${framing.outside.length} titik di luar area peta (nomor urut ${framing.outside.join(', ')}). Periksa koordinatnya di data sumber.`;
   ctx.font=`bold ${11*scale}px Inter, system-ui, Arial, sans-serif`;ctx.textAlign='left';ctx.textBaseline='top';
   const w=ctx.measureText(txt).width+16*scale;
-  ctx.fillStyle='rgba(180,83,9,.92)';roundRectPath(ctx,8*scale,8*scale,w,24*scale,6*scale);ctx.fill();
-  ctx.fillStyle='#fff';ctx.fillText(txt,16*scale,14*scale);
+  ctx.fillStyle='rgba(180,83,9,.92)';roundRectPath(ctx,8*scale,38*scale,w,24*scale,6*scale);ctx.fill();
+  ctx.fillStyle='#fff';ctx.fillText(txt,16*scale,44*scale);
+ }
+ // legenda (pojok kiri bawah)
+ {
+  const lh=20*scale,lw=190*scale,lx=8*scale,ly=comp.height-8*scale-(3*lh)-12*scale;
+  ctx.fillStyle='rgba(255,255,255,.92)';roundRectPath(ctx,lx,ly,lw,3*lh+12*scale,6*scale);ctx.fill();
+  ctx.font=`${11*scale}px Inter, system-ui, Arial, sans-serif`;ctx.textAlign='left';ctx.textBaseline='middle';ctx.fillStyle='#1f2937';
+  const yPabrik=ly+6*scale+lh/2,yToko=yPabrik+lh,yJalur=yToko+lh;
+  ctx.fillStyle='#dc2626';roundRectPath(ctx,lx+8*scale,yPabrik-6*scale,14*scale,12*scale,3*scale);ctx.fill();
+  ctx.fillStyle='#1f2937';ctx.fillText('Pabrik (start/finish)',lx+30*scale,yPabrik);
+  ctx.fillStyle='#059669';ctx.beginPath();ctx.arc(lx+15*scale,yToko,6*scale,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle='#1f2937';ctx.fillText('Toko (nomor urut kunjungan)',lx+30*scale,yToko);
+  ctx.strokeStyle='#1e40af';ctx.lineWidth=3*scale;ctx.beginPath();ctx.moveTo(lx+6*scale,yJalur);ctx.lineTo(lx+24*scale,yJalur);ctx.stroke();
+  ctx.fillStyle='#1f2937';ctx.fillText('Jalur jalan',lx+30*scale,yJalur);
+ }
+ // atribusi sumber peta (pojok kanan bawah)
+ {
+  const at='© OpenFreeMap © OpenStreetMap contributors';
+  ctx.font=`${9*scale}px Inter, system-ui, Arial, sans-serif`;ctx.textAlign='right';ctx.textBaseline='bottom';
+  const w=ctx.measureText(at).width+10*scale;
+  ctx.fillStyle='rgba(255,255,255,.8)';ctx.fillRect(comp.width-w-4*scale,comp.height-18*scale,w,16*scale);
+  ctx.fillStyle='#374151';ctx.fillText(at,comp.width-8*scale,comp.height-4*scale);
  }
  return comp.toDataURL('image/png');
 }

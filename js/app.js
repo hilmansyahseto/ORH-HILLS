@@ -2243,3 +2243,21 @@ updateTolChunkInfo();
 document.addEventListener('DOMContentLoaded', () => {
   setTimeout(() => { if (!gpsMap) gpsInitMap(); }, 300);
 });
+
+/* ===== Iframe Odoo mengikuti tinggi isinya: satu scroll untuk seluruh halaman ===== */
+document.addEventListener('DOMContentLoaded', function () {
+  const frame = document.getElementById('odooModuleFrame');
+  if (!frame) return;
+  const fit = function () {
+    try {
+      const d = frame.contentDocument;
+      if (!d || !d.body) return;
+      frame.style.height = Math.ceil(d.documentElement.scrollHeight) + 'px';
+    } catch (e) {}
+  };
+  frame.addEventListener('load', function () {
+    fit();
+    try { new ResizeObserver(fit).observe(frame.contentDocument.body); } catch (e) {}
+  });
+  window.addEventListener('resize', fit);
+});
