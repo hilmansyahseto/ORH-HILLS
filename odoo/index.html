@@ -48,32 +48,18 @@ button{border:0;border-radius:9px;padding:10px 15px;background:var(--blue);color
 @media(max-width:1050px){.layout{grid-template-columns:1fr}.sidebar{order:2}.kpis{grid-template-columns:repeat(3,1fr)}.toolbar{grid-template-columns:1fr 1fr}}
 @media(max-width:650px){header{padding:14px}.topright{display:none}main{padding:0 10px 24px;margin:12px auto}.toolbar{grid-template-columns:1fr}.kpis{grid-template-columns:1fr 1fr}.detail-head{display:block}.detail-head .tag{margin-top:10px}#map{height:360px}}
 
-/* ===== Ergonomi: panel mengisi layar, scroll hanya di dalam panel ===== */
-.settings{margin-bottom:12px}
+
+/* ===== Satu alur scroll: tersusun atas ke bawah, tinggi mengikuti isi ===== */
+.layout{grid-template-columns:1fr!important;gap:14px}
+.sidebar{order:0!important;overflow:visible}
+.settings{margin-bottom:10px}
 .settings>summary{cursor:pointer;list-style:none;display:flex;align-items:center;justify-content:space-between}
 .settings>summary::-webkit-details-marker{display:none}
 .settings>summary::after{content:'▾';color:var(--muted);font-size:12px}
 .settings:not([open])>summary::after{content:'▸'}
 .settings .hint{font-weight:400;margin:0 0 0 6px}
-@media(min-width:1051px){
- html,body{height:100%}
- body{height:100vh;display:flex;flex-direction:column;overflow:hidden}
- header{flex:none;padding:12px 22px}
- main{flex:1;min-height:0;width:100%;max-width:none;margin:0;padding:10px 14px 12px;display:flex;flex-direction:column;overflow:hidden}
- .toolbar{flex:none;margin-bottom:10px;padding:10px 12px;align-items:center}
- #status{flex:none}
- .kpis{flex:none;margin-bottom:10px;gap:10px}
- .kpi{padding:10px 14px}.kpi .value{font-size:20px;margin-top:2px}.kpi .sub{display:none}
- .layout{flex:1;min-height:0;grid-template-columns:minmax(300px,360px) 1fr;grid-template-rows:minmax(0,1fr);align-items:stretch}
- .sidebar{overflow-y:auto;min-height:0;padding:12px}
- .sidebar .section-title{font-size:13px}
- .sch-list{margin-top:12px;padding-top:10px}
- .content{overflow-y:auto;min-height:0;padding-right:4px}
- .content .footnote{display:none}
- #map{height:clamp(260px,44vh,470px)}
- .table-wrap{max-height:clamp(220px,38vh,470px)}
- .content .table-panel{margin-top:10px}
-}
+#schList{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:6px}
+.table-wrap{max-height:none!important;overflow-x:auto;overflow-y:visible}
 </style>
 </head>
 <body>
@@ -127,7 +113,7 @@ button{border:0;border-radius:9px;padding:10px 15px;background:var(--blue);color
    <div id="infoView" style="display:none">
     <div class="panel table-panel"><div class="table-head"><b>Analisis Jadwal</b><span class="pill" id="infoStatus">Belum dihitung</span></div><div id="analysisContent" style="padding:18px"></div></div>
    </div>
-   <div class="panel table-panel"><div class="table-head"><b>Ringkasan Rute per SCH</b><span class="pill" id="detailCount">0 titik</span></div><div class="table-wrap" style="max-height:300px"><table><thead><tr><th>No</th><th>Nomor SCH</th><th>Titik Terbaca</th><th>Total Odoo</th><th>Toko (Odoo)</th><th>Jarak (km)</th><th>Waktu Jalan</th><th>Waktu Total</th><th>Status</th></tr></thead><tbody id="summaryTable"></tbody></table></div></div>
+   <div class="panel table-panel"><div class="table-head"><b>Ringkasan Rute per SCH</b><span class="pill" id="detailCount">0 titik</span></div><div class="table-wrap"><table><thead><tr><th>No</th><th>Nomor SCH</th><th>Titik Terbaca</th><th>Total Odoo</th><th>Toko (Odoo)</th><th>Jarak (km)</th><th>Waktu Jalan</th><th>Waktu Total</th><th>Status</th></tr></thead><tbody id="summaryTable"></tbody></table></div></div>
   </div>
   <div class="footnote">Catatan: urutan kunjungan, jarak, jam tiba, dan jalur peta dihitung dengan mesin yang sama dengan menu Optimasi Rute (matriks jarak jalan OSRM, 2-opt + Or-opt, jam buka–tutup toko, persiapan, istirahat, dan perpindahan hari). Jika OSRM tidak merespons, aplikasi memakai estimasi garis lurus dan menandai hasil sebagai estimasi. Parameter tol, server OSRM, titik istirahat, dan BBM mengikuti pengaturan di menu Optimasi Rute. Screenshot Excel dibuat dari komposit peta + nomor urut toko.</div>
  </section>
