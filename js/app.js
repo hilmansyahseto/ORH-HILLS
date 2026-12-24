@@ -95,7 +95,7 @@ window.addEventListener('message', function(event) {
         kecepatan:gn('paramKecepatan'), bongkar:gn('paramBongkar'), persiapan:gn('paramPersiapan'), istirahat:gn('paramIstirahat'),
         istirahatSetelahJam:gn('istirahatSetelahJam'), jamBerangkat:gv('jamBerangkat'), jamMulai:gv('jamMulai'), jamSelesai:gv('jamSelesai'),
         modeRute:ambilModeRute(), osrmServer:gv('osrmServer').trim(),
-        pakaiTol:!!(document.getElementById('pakaiTol')||{}).checked, ghApiKey:gv('ghApiKey').trim(),
+        pakaiTol:!!(document.getElementById('pakaiTol')||{}).checked, arahTol:(document.getElementById('arahTol')||{}).value||'pp', ghApiKey:gv('ghApiKey').trim(),
         kecepatanTol:gn('paramKecepatanTol'), biayaTolPerKm:gn('paramBiayaTol'), gerbangTolMenit:gn('paramGerbangTol'),
         konsumsiBBM:gn('paramKonsumsiBBM'), hargaBBM:gn('paramHargaBBM'),
         customRestStops:(customRestStops||[]).map(p => ({name:p.name, lat:p.lat, lon:p.lon}))
@@ -266,6 +266,33 @@ async function ghRequestSingle(points, hindariTol, apiKey) {
   const data = await res.json();
   if (!data.paths || !data.paths.length) throw new Error('Tidak ada rute dari GraphHopper');
   return data.paths[0];
+}
+
+/* ===== Arah penggunaan tol: pergi saja / pulang saja / pergi & pulang ===== */
+function gabungRuteGH(a, b) {
+  const ca = (a.points && a.points.coordinates) || [];
+  const cb = (b.points && b.points.coordinates) || [];
+  return {
+    points: { type:'LineString', coordinates: ca.concat(ca.length && cb.length ? cb.slice(1) : cb) },
+    distance: (a.distance||0) + (b.distance||0),
+    time: (a.time||0) + (b.time||0),
+    _chunked: !!(a._chunked || b._chunked),
+    _chunks: (a._chunks||1) + (b._chunks||1)
+  };
+}
+// titik = [pabrik, toko..., pabrik]. "Pergi" = pabrik sampai toko terakhir; "pulang" = toko terakhir kembali ke pabrik.
+async function ambilRuteArahTol(titik, arah, apiKey) {
+  if (arah === 'pp' || titik.length < 3) return await ambilRuteGraphHopper(titik, false, apiKey);
+  const pergi = titik.slice(0, titik.length - 1);
+  const pulang = titik.slice(titik.length - 2);
+  if (arah === 'pergi') {
+    const a = await ambilRuteGraphHopper(pergi, false, apiKey);
+    const b = await ambilRuteGraphHopper(pulang, true, apiKey);
+    return gabungRuteGH(a, b);
+  }
+  const a = await ambilRuteGraphHopper(pergi, true, apiKey);
+  const b = await ambilRuteGraphHopper(pulang, false, apiKey);
+  return gabungRuteGH(a, b);
 }
 
 async function ambilRuteGraphHopper(points, hindariTol, apiKey, onProgress) {
@@ -968,10 +995,8 @@ document.getElementById('btnHitung').addEventListener('click', async function() 
       statusEl.innerHTML = `<div class="info-box star">⭐ Mengambil jalur tol dari GraphHopper (${titikRute.length} titik → ${jumlahRequestGH} request)...</div>`;
       showLoading(`GraphHopper: request 1 dari ${jumlahRequestGH}...`);
       try {
-        ghPath = await ambilRuteGraphHopper(titikRute, false, ghApiKey, (done, total) => {
-          progressBar.style.width = (70 + Math.round((done/total) * 15)) + '%';
-          showLoading(`GraphHopper: request ${done} dari ${total}...`);
-        });
+        const arahTol = (document.getElementById('arahTol')||{}).value || 'pp';
+        ghPath = await ambilRuteArahTol(titikRute, arahTol, ghApiKey);
         pakaiGraphHopper = true;
         progressBar.style.width = '85%';
         try {
@@ -1318,7 +1343,7 @@ document.getElementById('btnHitung').addEventListener('click', async function() 
 
   const jalurBaru = {
     id: 'jalur_' + Date.now(),
-    nama: `Rute ${labelModeRute(modeRute)} ${new Date().toLocaleString('id-ID')}${pakaiTol && pakaiGraphHopper?' ⭐':''}`,
+    nama: `Rute ${labelModeRute(modeRute)} ${new Date().toLocaleString('id-ID')}${pakaiTol && pakaiGraphHopper?' ⭐'+((document.getElementById('arahTol')||{}).value&&document.getElementById('arahTol').value!=='pp'?' ('+(document.getElementById('arahTol').value==='pergi'?'pergi saja':'pulang saja')+')':''):''}`,
     tanggal: new Date().toISOString(),
     geometry: jalurGeometry, isStreet: jalurIsStreet, distance: jalurDistance, duration: jalurDuration,
     pakaiTol: pakaiTol && pakaiGraphHopper,
@@ -1833,7 +1858,7 @@ document.getElementById('btnExportGeoJSON').addEventListener('click', () => {
 document.getElementById('btnExportJSON').addEventListener('click', () => {
   const backup = {
     version: 1, savedAt: new Date().toISOString(),
-    config: { gudang: {lat:document.getElementById('gudangLat').value, lon:document.getElementById('gudangLon').value}, jamMulai: document.getElementById('jamMulai').value, jamSelesai: document.getElementById('jamSelesai').value, jamBerangkat: document.getElementById('jamBerangkat').value, istirahatSetelahJam: document.getElementById('istirahatSetelahJam').value, paramKecepatan: document.getElementById('paramKecepatan').value, paramBongkar: document.getElementById('paramBongkar').value, paramIstirahat: document.getElementById('paramIstirahat').value, paramPersiapan: document.getElementById('paramPersiapan').value, paramKonsumsiBBM: document.getElementById('paramKonsumsiBBM').value, paramHargaBBM: document.getElementById('paramHargaBBM').value, pakaiTol: document.getElementById('pakaiTol').checked, pakaiFirst: document.getElementById('pakaiFirst').checked, pakaiReqJam: document.getElementById('pakaiReqJam').checked, modeRute: ambilModeRute() },
+    config: { gudang: {lat:document.getElementById('gudangLat').value, lon:document.getElementById('gudangLon').value}, jamMulai: document.getElementById('jamMulai').value, jamSelesai: document.getElementById('jamSelesai').value, jamBerangkat: document.getElementById('jamBerangkat').value, istirahatSetelahJam: document.getElementById('istirahatSetelahJam').value, paramKecepatan: document.getElementById('paramKecepatan').value, paramBongkar: document.getElementById('paramBongkar').value, paramIstirahat: document.getElementById('paramIstirahat').value, paramPersiapan: document.getElementById('paramPersiapan').value, paramKonsumsiBBM: document.getElementById('paramKonsumsiBBM').value, paramHargaBBM: document.getElementById('paramHargaBBM').value, pakaiTol: document.getElementById('pakaiTol').checked, arahTol: (document.getElementById('arahTol')||{}).value||'pp', pakaiFirst: document.getElementById('pakaiFirst').checked, pakaiReqJam: document.getElementById('pakaiReqJam').checked, modeRute: ambilModeRute() },
     dataToko, jamRequestData, customRestStops, daftarJalurBaru, ruteManual, tokoManual, gpsPoints: gpsState.points, gpsFileName: gpsState.fileName
   };
   downloadFile(`backup-routepro-${new Date().toISOString().slice(0,10)}.json`, JSON.stringify(backup, null, 2), 'application/json');
@@ -1859,6 +1884,7 @@ document.getElementById('importJSONFile').addEventListener('change', e => {
         const set = (id, v) => { const el = document.getElementById(id); if (el && v !== undefined) el.value = v; };
         if (cfg.gudang) { set('gudangLat', cfg.gudang.lat); set('gudangLon', cfg.gudang.lon); }
         ['jamMulai','jamSelesai','jamBerangkat','istirahatSetelahJam','paramKecepatan','paramBongkar','paramIstirahat','paramPersiapan','paramKonsumsiBBM','paramHargaBBM'].forEach(k => set(k, cfg[k]));
+        if (cfg.arahTol && document.getElementById('arahTol')) document.getElementById('arahTol').value = cfg.arahTol;
         if (cfg.pakaiTol) document.getElementById('pakaiTol').checked = true;
         if (cfg.pakaiFirst) document.getElementById('pakaiFirst').checked = true;
         if (cfg.pakaiReqJam) document.getElementById('pakaiReqJam').checked = true;
@@ -1950,7 +1976,7 @@ function hapusTokoManual(id) {
    SIMPAN / MUAT CONFIG
 ============================================================ */
 document.getElementById('btnSaveConfig').addEventListener('click', () => {
-  const cfg = { gudang: { lat: document.getElementById('gudangLat').value, lon: document.getElementById('gudangLon').value }, jamMulai: document.getElementById('jamMulai').value, jamSelesai: document.getElementById('jamSelesai').value, jamBerangkat: document.getElementById('jamBerangkat').value, istirahatSetelahJam: document.getElementById('istirahatSetelahJam').value, paramKecepatan: document.getElementById('paramKecepatan').value, paramBongkar: document.getElementById('paramBongkar').value, paramIstirahat: document.getElementById('paramIstirahat').value, paramPersiapan: document.getElementById('paramPersiapan').value, paramKonsumsiBBM: document.getElementById('paramKonsumsiBBM').value, paramHargaBBM: document.getElementById('paramHargaBBM').value, paramKecepatanTol: document.getElementById('paramKecepatanTol').value, paramBiayaTol: document.getElementById('paramBiayaTol').value, paramGerbangTol: document.getElementById('paramGerbangTol').value, ghApiKey: document.getElementById('ghApiKey').value, pakaiTol: document.getElementById('pakaiTol').checked, pakaiFirst: document.getElementById('pakaiFirst').checked, pakaiReqJam: document.getElementById('pakaiReqJam').checked, modeRute: ambilModeRute(), customRestStops };
+  const cfg = { gudang: { lat: document.getElementById('gudangLat').value, lon: document.getElementById('gudangLon').value }, jamMulai: document.getElementById('jamMulai').value, jamSelesai: document.getElementById('jamSelesai').value, jamBerangkat: document.getElementById('jamBerangkat').value, istirahatSetelahJam: document.getElementById('istirahatSetelahJam').value, paramKecepatan: document.getElementById('paramKecepatan').value, paramBongkar: document.getElementById('paramBongkar').value, paramIstirahat: document.getElementById('paramIstirahat').value, paramPersiapan: document.getElementById('paramPersiapan').value, paramKonsumsiBBM: document.getElementById('paramKonsumsiBBM').value, paramHargaBBM: document.getElementById('paramHargaBBM').value, paramKecepatanTol: document.getElementById('paramKecepatanTol').value, paramBiayaTol: document.getElementById('paramBiayaTol').value, paramGerbangTol: document.getElementById('paramGerbangTol').value, ghApiKey: document.getElementById('ghApiKey').value, pakaiTol: document.getElementById('pakaiTol').checked, arahTol: (document.getElementById('arahTol')||{}).value||'pp', pakaiFirst: document.getElementById('pakaiFirst').checked, pakaiReqJam: document.getElementById('pakaiReqJam').checked, modeRute: ambilModeRute(), customRestStops };
   localStorage.setItem(CONFIG_KEY, JSON.stringify(cfg));
   showToast('✅ Pengaturan disimpan', 'success');
 });
@@ -1964,6 +1990,7 @@ document.getElementById('btnLoadConfig').addEventListener('click', () => {
     ['jamMulai','jamSelesai','jamBerangkat','istirahatSetelahJam','paramKecepatan','paramBongkar','paramIstirahat','paramPersiapan','paramKonsumsiBBM','paramHargaBBM','paramKecepatanTol','paramBiayaTol','paramGerbangTol','ghApiKey'].forEach(k => set(k, cfg[k]));
     if (cfg.modeRute) document.querySelectorAll('input[name="modeRute"]').forEach(r => r.checked = (r.value === cfg.modeRute));
     if (Array.isArray(cfg.customRestStops)) { customRestStops = cfg.customRestStops; renderRestStopInputs(); }
+    if (cfg.arahTol && document.getElementById('arahTol')) document.getElementById('arahTol').value = cfg.arahTol;
     if (cfg.pakaiTol) { document.getElementById('pakaiTol').checked = true; document.getElementById('tolFields').style.opacity = '1'; document.getElementById('tolFields').style.pointerEvents = 'auto'; }
     if (cfg.pakaiFirst) { document.getElementById('pakaiFirst').checked = true; document.getElementById('firstFields').style.opacity = '1'; document.getElementById('firstFields').style.pointerEvents = 'auto'; }
     if (cfg.pakaiReqJam) { document.getElementById('pakaiReqJam').checked = true; document.getElementById('reqJamFields').style.opacity = '1'; document.getElementById('reqJamFields').style.pointerEvents = 'auto'; }
