@@ -191,7 +191,7 @@ const GRAPHHOPPER_BASE='https://graphhopper.com/api/1';
 const GRAPHHOPPER_MAX_POINTS=5;
 const FETCH_TIMEOUT=30000;
 // Parameter yang hanya ada di menu Optimasi Rute (diambil dari aplikasi induk saat optimasi dijalankan)
-let routeProExtra={osrmServer:'',pakaiTol:false,ghApiKey:'',kecepatanTol:60,biayaTolPerKm:1000,gerbangTolMenit:10,konsumsiBBM:7,hargaBBM:6800,customRestStops:[]};
+let routeProExtra={osrmServer:'',pakaiTol:false,arahTol:'pp',ghApiKey:'',kecepatanTol:60,biayaTolPerKm:1000,gerbangTolMenit:10,konsumsiBBM:7,hargaBBM:6800,customRestStops:[]};
 
 function haversine(lat1,lon1,lat2,lon2){const R=6371,toRad=d=>d*Math.PI/180;const dLat=toRad(lat2-lat1),dLon=toRad(lon2-lon1);const a=Math.sin(dLat/2)**2+Math.cos(toRad(lat1))*Math.cos(toRad(lat2))*Math.sin(dLon/2)**2;return 2*R*Math.atan2(Math.sqrt(a),Math.sqrt(1-a))}
 function jarakKeDurasi(jarakMeter,kecepatanKmh){return (jarakMeter/1000/kecepatanKmh)*3600}
@@ -261,6 +261,33 @@ async function ghRequestSingle(points,hindariTol,apiKey){
  if(!data.paths||!data.paths.length)throw new Error('Tidak ada rute dari GraphHopper');
  return data.paths[0];
 }
+/* ===== Arah penggunaan tol: pergi saja / pulang saja / pergi & pulang ===== */
+function gabungRuteGH(a, b) {
+  const ca = (a.points && a.points.coordinates) || [];
+  const cb = (b.points && b.points.coordinates) || [];
+  return {
+    points: { type:'LineString', coordinates: ca.concat(ca.length && cb.length ? cb.slice(1) : cb) },
+    distance: (a.distance||0) + (b.distance||0),
+    time: (a.time||0) + (b.time||0),
+    _chunked: !!(a._chunked || b._chunked),
+    _chunks: (a._chunks||1) + (b._chunks||1)
+  };
+}
+// titik = [pabrik, toko..., pabrik]. "Pergi" = pabrik sampai toko terakhir; "pulang" = toko terakhir kembali ke pabrik.
+async function ambilRuteArahTol(titik, arah, apiKey) {
+  if (arah === 'pp' || titik.length < 3) return await ambilRuteGraphHopper(titik, false, apiKey);
+  const pergi = titik.slice(0, titik.length - 1);
+  const pulang = titik.slice(titik.length - 2);
+  if (arah === 'pergi') {
+    const a = await ambilRuteGraphHopper(pergi, false, apiKey);
+    const b = await ambilRuteGraphHopper(pulang, true, apiKey);
+    return gabungRuteGH(a, b);
+  }
+  const a = await ambilRuteGraphHopper(pergi, true, apiKey);
+  const b = await ambilRuteGraphHopper(pulang, false, apiKey);
+  return gabungRuteGH(a, b);
+}
+
 async function ambilRuteGraphHopper(points,hindariTol,apiKey){
  if(points.length<=GRAPHHOPPER_MAX_POINTS)return await ghRequestSingle(points,hindariTol,apiKey);
  const realChunks=[];let i=0;
@@ -381,7 +408,7 @@ async function optimizeSchedule(g,st,modeRute){
  const kecepatanEngkel=st.speed,bongkarPerTokoMenit=st.service,istirahatMenit=st.istirahat,persiapanMenit=st.persiapan,istirahatSetelahJam=st.istirahatSetelahJam;
  const jamBerangkatMenit=timeToMin(st.start),jamMulaiMenit=timeToMin(st.open),jamSelesaiMenit=timeToMin(st.close);
  const jamBukaToko=jamMulaiMenit,jamTutupToko=jamSelesaiMenit;
- const pakaiTol=!!ex.pakaiTol,ghApiKey=(ex.ghApiKey||'').trim();
+ const pakaiTol=!!ex.pakaiTol,arahTol=ex.arahTol||'pp',ghApiKey=(ex.ghApiKey||'').trim();
  const kecepatanTol=Number(ex.kecepatanTol)||60,biayaTolPerKm=Number(ex.biayaTolPerKm)||0,gerbangTolMenit=Number(ex.gerbangTolMenit)||0;
  const konsumsiBBM=Number(ex.konsumsiBBM)||7,hargaBBM=Number(ex.hargaBBM)||0;
  if(jamSelesaiMenit<=jamMulaiMenit)throw Error('Batas akhir kirim harus lebih besar dari jam operasional toko.');
@@ -424,7 +451,7 @@ async function optimizeSchedule(g,st,modeRute){
   if(!ghApiKey)ghError='API key kosong → estimasi';
   else{
    try{
-    ghPath=await ambilRuteGraphHopper(titikRuteAwal,false,ghApiKey);
+    ghPath=await ambilRuteArahTol(titikRuteAwal,arahTol,ghApiKey);
     pakaiGraphHopper=true;
     try{ghPathNoToll=await ambilRuteGraphHopper(titikRuteAwal,true,ghApiKey)}catch(e2){console.warn('non-tol gagal:',e2)}
    }catch(err){ghError=err.message}
@@ -553,7 +580,7 @@ async function optimizeSchedule(g,st,modeRute){
   catch(err){routeError=err.message;lines.push({coords:titikRute,color:'#1e40af',weight:3,opacity:.6,dash:'6,6'})}
  }else lines.push({coords:titikRute,color:'#94a3b8',weight:3,opacity:.6,dash:'6,6'});
 
- const engine=(pakaiOSRM?'OSRM':'Estimasi koordinat (OSRM tidak tersedia)')+' · '+labelModeRute(modeRute)+(pakaiTol&&pakaiGraphHopper?' + Tol':'');
+ const engine=(pakaiOSRM?'OSRM':'Estimasi koordinat (OSRM tidak tersedia)')+' · '+labelModeRute(modeRute)+(pakaiTol&&pakaiGraphHopper?' + Tol'+(arahTol==='pergi'?' (pergi saja)':arahTol==='pulang'?' (pulang saja)':''):'');
  return {
   order:urutanFinal.map(i=>toko[i-1].ref),distance:totalDist,drive:totalDurJalan/60,total:totalDurOperasional/60,
   missing:g.missing,engine,legs:[],schedule,geometry:null,routeError,days:hariKe,
@@ -1021,7 +1048,7 @@ function requestParentConfig(timeout=1500){
 function applyExtra(cfg){
  if(!cfg)return;
  const num=(v,d)=>Number.isFinite(Number(v))&&v!==''&&v!==null?Number(v):d;
- routeProExtra={osrmServer:String(cfg.osrmServer||''),pakaiTol:!!cfg.pakaiTol,ghApiKey:String(cfg.ghApiKey||''),kecepatanTol:num(cfg.kecepatanTol,60),biayaTolPerKm:num(cfg.biayaTolPerKm,1000),gerbangTolMenit:num(cfg.gerbangTolMenit,10),konsumsiBBM:num(cfg.konsumsiBBM,7),hargaBBM:num(cfg.hargaBBM,6800),customRestStops:Array.isArray(cfg.customRestStops)?cfg.customRestStops:[]};
+ routeProExtra={osrmServer:String(cfg.osrmServer||''),pakaiTol:!!cfg.pakaiTol,arahTol:String(cfg.arahTol||'pp'),ghApiKey:String(cfg.ghApiKey||''),kecepatanTol:num(cfg.kecepatanTol,60),biayaTolPerKm:num(cfg.biayaTolPerKm,1000),gerbangTolMenit:num(cfg.gerbangTolMenit,10),konsumsiBBM:num(cfg.konsumsiBBM,7),hargaBBM:num(cfg.hargaBBM,6800),customRestStops:Array.isArray(cfg.customRestStops)?cfg.customRestStops:[]};
 }
 function applyFieldsFromParent(cfg){
  if(!cfg)return;
