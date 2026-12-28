@@ -833,7 +833,7 @@ async function captureScheduleMap(g,r){
 
 /* ======================= UI ======================= */
 function showSchedule(id){
- selectedId=id;const g=schedules.find(x=>x.id===id);if(!g)return;
+ selectedId=id;renderList();const g=schedules.find(x=>x.id===id);if(!g)return;
  $('welcome').style.display='none';$('detail').style.display='block';
  const r=results[id];
  $('detailTitle').textContent=g.id;
