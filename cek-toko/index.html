@@ -44,9 +44,9 @@ tbody tr{cursor:pointer}tbody tr:hover{background:var(--paper)}
 
 <div class="grid">
   <section class="card">
-    <h2>1. File KML / KMZ perjalanan sopir</h2>
-    <input type="file" id="kml" accept=".kml,.kmz" multiple>
-    <div class="muted">Bisa pilih banyak file sekaligus (banyak sopir / hari).</div>
+    <h2>1. Data GPS perjalanan sopir (Excel / CSV / KML)</h2>
+    <input type="file" id="kml" accept=".xlsx,.xls,.csv,.kml,.kmz" multiple>
+    <div class="muted">Pilih banyak file sekaligus, satu file per kendaraan. Excel/CSV perlu kolom Latitude dan Longitude; kolom waktu dipakai untuk mengurutkan titik. File gabungan dengan kolom Plat/Kendaraan dipisah otomatis.</div>
     <div id="kmlInfo"></div>
   </section>
   <section class="card">
@@ -78,9 +78,9 @@ tbody tr{cursor:pointer}tbody tr:hover{background:var(--paper)}
 <div id="result" hidden>
   <div class="stats" id="stats" style="margin-top:12px"></div>
   <section class="card" id="pairCard" hidden>
-    <h2>Pasangan SCH ↔ KML kendaraan</h2>
-    <div class="muted">Setiap SCH hanya dicek dengan KML pasangannya. Beri nama file KML dengan nomor SCH (contoh: 08473.kml) agar pasti cocok. Periksa yang bertanda "tebakan".</div>
-    <div class="tbl"><table><thead><tr><th>SCH</th><th>Rute</th><th>KML kendaraan</th><th>Cara cocok</th><th>Toko</th><th>Dilewati</th><th>Tidak</th><th>Cakupan</th></tr></thead><tbody id="pairs"></tbody></table></div>
+    <h2>Pasangan SCH ↔ data GPS kendaraan</h2>
+    <div class="muted">Setiap SCH hanya dicek dengan data GPS pasangannya. Beri nama file GPS dengan nomor SCH (contoh: 08473.xlsx) agar pasti cocok. Periksa yang bertanda "tebakan".</div>
+    <div class="tbl"><table><thead><tr><th>SCH</th><th>Rute</th><th>Data GPS kendaraan</th><th>Cara cocok</th><th>Toko</th><th>Dilewati</th><th>Tidak</th><th>Cakupan</th></tr></thead><tbody id="pairs"></tbody></table></div>
   </section>
   <section class="card">
     <div id="map"></div>
@@ -144,21 +144,84 @@ function parseKml(text) {
   return paths.filter(p => p.length);
 }
 
+/* ---------- GPS dari Excel / CSV ---------- */
+function timeValue(v) {
+  if (typeof v === 'number') return v;
+  const t = String(v).trim();
+  let m = t.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[ T]+(\d{1,2})[:.](\d{2})(?:[:.](\d{2}))?)?/), y, mo, d;
+  if (m) [y, mo, d] = [m[1], m[2], m[3]];
+  else if ((m = t.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})(?:[ T,]+(\d{1,2})[:.](\d{2})(?:[:.](\d{2}))?)?/))) [y, mo, d] = [m[3], m[2], m[1]]; // hari/bulan/tahun
+  if (m) return (Date.UTC(+y, mo - 1, +d, +(m[4] || 0), +(m[5] || 0), +(m[6] || 0)) / 86400000) + 25569;
+  m = t.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+  return m ? (+m[1] * 3600 + +m[2] * 60 + +(m[3] || 0)) / 86400 : NaN;
+}
+function gpsFromSheet(data) {
+  const low = r => r.map(c => String(c).trim().toLowerCase());
+  const find = (h, re) => h.findIndex(c => re.test(c));
+  for (let i = 0; i < Math.min(data.length, 20); i++) {
+    const h = low(data[i]);
+    const la = find(h, /^(lat|latitude|lintang)\b/), ln = find(h, /^(lon|lng|long|longitude|bujur)\b/);
+    const both = find(h, /lat.?(long|lng|lon)(?!itude)|koordinat|coordinate/);
+    if ((la < 0 || ln < 0) && both < 0) continue;
+    const unit = find(h, /plat|nopol|no\.? ?pol|kendaraan|vehicle|^unit|device|driver|sopir/);
+    let time = find(h, /date.?time|timestamp|waktu|gps.?time/), date = -1;
+    if (time < 0) { time = find(h, /^(time|jam|pukul)/); date = find(h, /^(date|tanggal|tgl)/); if (time < 0) { time = date; date = -1; } }
+    const groups = new Map(); let bad = 0;
+    data.slice(i + 1).forEach(r => {
+      const [lat, lng] = la >= 0 && ln >= 0 ? [num(r[la] ?? ''), num(r[ln] ?? '')] : splitBoth(r[both] ?? '');
+      if (!(Math.abs(lat) <= 90 && Math.abs(lng) <= 180 && (lat || lng))) { if (r.some(c => String(c).trim())) bad++; return; }
+      const key = unit >= 0 ? String(r[unit]).trim() : '';
+      let t = time >= 0 ? timeValue(r[time]) : NaN;
+      if (date >= 0) t = Math.floor(timeValue(r[date])) + t % 1;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push({ p: [lat, lng], t });
+    });
+    let sorted = true;
+    groups.forEach(list => { if (list.every(x => isFinite(x.t))) list.sort((a, b) => a.t - b.t); else sorted = false; });
+    return { groups, bad, sorted };
+  }
+  return null;
+}
+async function readGpsTable(f) {
+  const wb = /\.csv$/i.test(f.name)
+    ? XLSX.read(await f.text(), { type: 'string', raw: true })
+    : XLSX.read(await f.arrayBuffer(), { type: 'array' });
+  const base = f.name.replace(/\.(xlsx|xls|csv)$/i, ''), found = [];
+  wb.SheetNames.forEach(sheet => {
+    const g = gpsFromSheet(XLSX.utils.sheet_to_json(wb.Sheets[sheet], { header: 1, raw: true, defval: '' }));
+    if (g && g.groups.size) found.push([sheet, g]);
+  });
+  if (!found.length) throw new Error('kolom Latitude/Longitude tidak ditemukan');
+  const out = [];
+  found.forEach(([sheet, g]) => g.groups.forEach((list, unit) => out.push({
+    name: [base, found.length > 1 ? sheet : '', g.groups.size > 1 ? unit || 'tanpa nama' : ''].filter(Boolean).join(' - '),
+    paths: [list.map(x => x.p)], bad: g.bad, sorted: g.sorted
+  })));
+  return out;
+}
+
 $('kml').onchange = async e => {
   tracks = []; $('msg').textContent = '';
   const info = [];
   for (const f of e.target.files) {
     try {
-      let text;
-      if (/\.kmz$/i.test(f.name)) {
-        const zip = await JSZip.loadAsync(f);
-        const entry = Object.values(zip.files).find(z => /\.kml$/i.test(z.name));
-        text = await entry.async('string');
-      } else text = await f.text();
-      const paths = parseKml(text);
-      if (!paths.length) throw new Error('tidak ada titik jalur');
-      tracks.push({ name: f.name.replace(/\.km[lz]$/i, ''), paths });
-      info.push(`<div class="ok">✓ ${esc(f.name)}: ${paths.reduce((n, p) => n + p.length, 0)} titik</div>`);
+      let found;
+      if (/\.(xlsx|xls|csv)$/i.test(f.name)) found = await readGpsTable(f);
+      else {
+        let text;
+        if (/\.kmz$/i.test(f.name)) {
+          const zip = await JSZip.loadAsync(f);
+          text = await Object.values(zip.files).find(z => /\.kml$/i.test(z.name)).async('string');
+        } else text = await f.text();
+        const paths = parseKml(text);
+        if (!paths.length) throw new Error('tidak ada titik jalur');
+        found = [{ name: f.name.replace(/\.km[lz]$/i, ''), paths }];
+      }
+      found.forEach(t => {
+        tracks.push(t);
+        info.push(`<div class="ok">✓ ${esc(t.name)}: ${t.paths.reduce((n, p) => n + p.length, 0)} titik` +
+          (t.bad ? `, ${t.bad} baris tanpa koordinat dilewatkan` : '') + (t.sorted === false ? ', urutan mengikuti file (waktu tidak terbaca)' : '') + '</div>');
+      });
     } catch (err) {
       info.push(`<div class="bad">✗ ${esc(f.name)}: ${esc(err.message)}</div>`);
     }
@@ -332,7 +395,7 @@ function analyse(stores, segs, radius) {
 
 /* ---------- Pasangan SCH dan KML ---------- */
 const schOf = s => String(s.row[0]);
-const statusOf = s => s.passed === null ? 'Belum ada KML' : s.passed ? 'Dilewati' : 'Tidak dilewati';
+const statusOf = s => s.passed === null ? 'Belum ada GPS' : s.passed ? 'Dilewati' : 'Tidak dilewati';
 function autoPair(groups, segsBy, radius) {
   const used = new Set([...pairs.values()].map(v => v.idx));
   const set = (sch, idx, how) => { pairs.set(sch, { idx, how }); used.add(idx); };
@@ -377,7 +440,7 @@ function compute(radius, gap) {
 const pct = x => x.idx >= 0 ? (x.yes / x.total * 100).toFixed(1) + '%' : '-';
 function pairTable() {
   $('pairCard').hidden = !isOdoo;
-  $('pairs').innerHTML = summary.map((x, n) => `<tr><td>${esc(x.sch)}</td><td>${esc(x.rute)}</td><td><select data-n="${n}"><option value="-1">- pilih KML -</option>` +
+  $('pairs').innerHTML = summary.map((x, n) => `<tr><td>${esc(x.sch)}</td><td>${esc(x.rute)}</td><td><select data-n="${n}"><option value="-1">- pilih file -</option>` +
     tracks.map((t, i) => `<option value="${i}"${i === x.idx ? ' selected' : ''}>${esc(t.name)}</option>`).join('') +
     `</select></td><td>${x.how}</td><td>${x.total}</td><td class="ok">${x.idx >= 0 ? x.yes : '-'}</td><td class="bad">${x.idx >= 0 ? x.no : '-'}</td><td>${pct(x)}</td></tr>`).join('');
 }
@@ -395,7 +458,7 @@ $('run').onclick = () => {
     results = compute(radius, gap);
     const yes = results.filter(s => s.passed === true).length, no = results.filter(s => s.passed === false).length;
     $('stats').innerHTML = [['Total toko valid', results.length, ''], ['Tidak dilewati', no, 'bad'], ['Dilewati', yes, 'ok'],
-      ['Cakupan', yes + no ? (yes / (yes + no) * 100).toFixed(1) + '%' : '-', ''], ['Koordinat bermasalah', errors.length, ''], ...(isOdoo ? [['SCH belum ada KML', summary.filter(x => x.idx < 0).length, '']] : [])]
+      ['Cakupan', yes + no ? (yes / (yes + no) * 100).toFixed(1) + '%' : '-', ''], ['Koordinat bermasalah', errors.length, ''], ...(isOdoo ? [['SCH belum ada GPS', summary.filter(x => x.idx < 0).length, '']] : [])]
       .map(([l, v, c]) => `<div class="stat">${l}<b class="${c}">${v}</b></div>`).join('');
     $('msg').textContent = results.length ? '' : 'Tidak ada koordinat toko yang valid. Periksa pilihan kolom.';
     $('result').hidden = false;
@@ -459,10 +522,10 @@ $('export').onclick = () => {
   add('Ringkasan', [['Keterangan', 'Nilai'], ['Radius (m)', +$('radius').value], ['Jeda GPS maksimum (m)', +$('gap').value],
     ['Total toko valid', results.length], ['Dilewati', yes.length], ['Tidak dilewati', results.filter(s => s.passed === false).length],
     ['Koordinat bermasalah', errors.length], [], ['File jalur', 'Panjang (km)'], ...tracks.map(t => [t.name, +t.km.toFixed(2)])]);
-  if (isOdoo) add('Per SCH', [['SCH', 'Rute', 'KML kendaraan', 'Cara cocok', 'Toko', 'Dilewati', 'Tidak dilewati', 'Cakupan'],
+  if (isOdoo) add('Per SCH', [['SCH', 'Rute', 'data GPS kendaraan', 'Cara cocok', 'Toko', 'Dilewati', 'Tidak dilewati', 'Cakupan'],
     ...summary.map(x => [x.sch, x.rute, x.idx >= 0 ? tracks[x.idx].name : '', x.how, x.total, x.idx >= 0 ? x.yes : '', x.idx >= 0 ? x.no : '', pct(x)])]);
   sheet('Tidak Dilewati', results.filter(s => s.passed === false));
-  if (results.some(s => s.passed === null)) sheet('Belum Ada KML', results.filter(s => s.passed === null));
+  if (results.some(s => s.passed === null)) sheet('Belum Ada GPS', results.filter(s => s.passed === null));
   sheet('Dilewati', yes);
   add('Koordinat Bermasalah', [header, ...errors.map(cells)]);
   XLSX.writeFile(wb, 'Hasil_Cek_Toko.xlsx');

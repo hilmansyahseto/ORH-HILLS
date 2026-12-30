@@ -57,7 +57,7 @@ const PAGE_META = {
   kelola: { title:'🏪 Kelola Toko', sub:'Tambah, edit, dan hapus toko manual' },
   export: { title:'💾 Export & Backup', sub:'Download KML/GeoJSON atau backup seluruh data' },
   odoo: { title:'🏭 Odoo Transport Scheduling', sub:'Optimasi jadwal transport dari data export Odoo' },
-  cektoko: { title:'🔎 Cek Toko Dilewati', sub:'Bandingkan jalur KML sopir dengan titik toko' }
+  cektoko: { title:'🔎 Cek Toko Dilewati', sub:'Bandingkan jalur GPS sopir dengan titik toko' }
 };
 
 function switchPage(page) {
