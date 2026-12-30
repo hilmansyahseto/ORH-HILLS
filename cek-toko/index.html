@@ -77,6 +77,11 @@ tbody tr{cursor:pointer}tbody tr:hover{background:var(--paper)}
 
 <div id="result" hidden>
   <div class="stats" id="stats" style="margin-top:12px"></div>
+  <section class="card" id="pairCard" hidden>
+    <h2>Pasangan SCH ↔ KML kendaraan</h2>
+    <div class="muted">Setiap SCH hanya dicek dengan KML pasangannya. Beri nama file KML dengan nomor SCH (contoh: 08473.kml) agar pasti cocok. Periksa yang bertanda "tebakan".</div>
+    <div class="tbl"><table><thead><tr><th>SCH</th><th>Rute</th><th>KML kendaraan</th><th>Cara cocok</th><th>Toko</th><th>Dilewati</th><th>Tidak</th><th>Cakupan</th></tr></thead><tbody id="pairs"></tbody></table></div>
+  </section>
   <section class="card">
     <div id="map"></div>
     <div class="muted"><span class="bad">● tidak dilewati</span> &nbsp; <span class="ok">● dilewati</span> &nbsp; garis = jalur sopir</div>
@@ -87,7 +92,7 @@ tbody tr{cursor:pointer}tbody tr:hover{background:var(--paper)}
       <button data-f="yes">Dilewati</button>
       <button data-f="all">Semua</button>
       <button data-f="err">Koordinat bermasalah</button>
-      <input type="search" id="q" placeholder="Cari toko...">
+      <input type="search" id="q" placeholder="Cari toko / SCH...">
       <button class="primary" id="export">Download Excel</button>
     </div>
     <div class="tbl"><table><thead id="th"></thead><tbody id="tb"></tbody></table></div>
@@ -104,7 +109,7 @@ tbody tr{cursor:pointer}tbody tr:hover{background:var(--paper)}
 <script>
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-let tracks = [], header = [], rows = [], results = [], errors = [], filter = 'no', map, layer, markers = new Map();
+let tracks = [], header = [], rows = [], results = [], errors = [], filter = 'no', map, layer, markers = new Map(), isOdoo = false, pairs = new Map(), summary = [];
 
 /* ---------- Ikuti mode gelap halaman utama ---------- */
 try {
@@ -228,6 +233,7 @@ function fromOdoo(data) {
 function loadTable(data) {
   const odoo = fromOdoo(data);
   if (odoo) data = odoo;
+  isOdoo = !!odoo;
   // cari baris judul di 10 baris pertama
   let best = 0, score = -1;
   data.slice(0, 10).forEach((r, i) => {
@@ -271,6 +277,7 @@ function readStores() {
 }
 function ready() {
   const cols = header.length && ((+$('cLat').value >= 0 && +$('cLng').value >= 0) || +$('cBoth').value >= 0);
+  pairs.clear();
   $('run').disabled = !(tracks.length && rows.length && cols);
   $('result').hidden = true;
 }
@@ -323,19 +330,76 @@ function analyse(stores, segs, radius) {
   return stores;
 }
 
+/* ---------- Pasangan SCH dan KML ---------- */
+const schOf = s => String(s.row[0]);
+const statusOf = s => s.passed === null ? 'Belum ada KML' : s.passed ? 'Dilewati' : 'Tidak dilewati';
+function autoPair(groups, segsBy, radius) {
+  const used = new Set([...pairs.values()].map(v => v.idx));
+  const set = (sch, idx, how) => { pairs.set(sch, { idx, how }); used.add(idx); };
+  // 1) nomor SCH ada di nama file
+  groups.forEach((list, sch) => {
+    const no = (sch.match(/\d+(?=\D*$)/) || [''])[0].replace(/^0+/, '');
+    if (pairs.has(sch) || !no) return;
+    const re = new RegExp('(^|\\D)0*' + no + '(\\D|$)');
+    const i = tracks.findIndex((t, i) => !used.has(i) && re.test(t.name));
+    if (i >= 0) set(sch, i, 'nama file');
+  });
+  // 2) sisanya ditebak dari jumlah toko yang paling banyak dilewati
+  const scores = [];
+  groups.forEach((list, sch) => {
+    if (pairs.has(sch)) return;
+    segsBy.forEach((segs, i) => {
+      if (used.has(i)) return;
+      const n = analyse(list.map(x => ({ ...x })), segs, radius).filter(x => x.passed).length;
+      scores.push([n / list.length, n, sch, i]);
+    });
+  });
+  scores.sort((a, b) => b[0] - a[0] || b[1] - a[1]);
+  scores.forEach(([frac, n, sch, i]) => { if (frac >= .3 && !pairs.has(sch) && !used.has(i)) set(sch, i, 'tebakan'); });
+}
+function compute(radius, gap) {
+  const stores = readStores(), segs = buildSegments(gap);
+  summary = [];
+  if (!isOdoo) return analyse(stores, segs, radius);
+  const groups = new Map();
+  stores.forEach(x => { if (!groups.has(schOf(x))) groups.set(schOf(x), []); groups.get(schOf(x)).push(x); });
+  const segsBy = tracks.map(t => segs.filter(g => g[2] === t));
+  autoPair(groups, segsBy, radius);
+  groups.forEach((list, sch) => {
+    const pair = pairs.get(sch) || { idx: -1, how: '-' };
+    if (pair.idx >= 0) analyse(list, segsBy[pair.idx], radius);
+    else list.forEach(x => Object.assign(x, { passed: null, dist: '', near: '', by: '' }));
+    summary.push({ sch, rute: list[0].row[1], ...pair, total: list.length,
+      yes: list.filter(x => x.passed === true).length, no: list.filter(x => x.passed === false).length });
+  });
+  return stores;
+}
+const pct = x => x.idx >= 0 ? (x.yes / x.total * 100).toFixed(1) + '%' : '-';
+function pairTable() {
+  $('pairCard').hidden = !isOdoo;
+  $('pairs').innerHTML = summary.map((x, n) => `<tr><td>${esc(x.sch)}</td><td>${esc(x.rute)}</td><td><select data-n="${n}"><option value="-1">- pilih KML -</option>` +
+    tracks.map((t, i) => `<option value="${i}"${i === x.idx ? ' selected' : ''}>${esc(t.name)}</option>`).join('') +
+    `</select></td><td>${x.how}</td><td>${x.total}</td><td class="ok">${x.idx >= 0 ? x.yes : '-'}</td><td class="bad">${x.idx >= 0 ? x.no : '-'}</td><td>${pct(x)}</td></tr>`).join('');
+}
+$('pairs').onchange = e => {
+  pairs.set(summary[e.target.dataset.n].sch, { idx: +e.target.value, how: 'manual' });
+  $('run').click();
+};
+
 /* ---------- Tampilan ---------- */
 $('run').onclick = () => {
   const radius = +$('radius').value, gap = +$('gap').value;
   if (!(radius > 0 && gap > 0)) { $('msg').textContent = 'Radius dan jeda GPS harus lebih dari 0.'; return; }
   $('msg').textContent = 'Memproses...';
   setTimeout(() => {
-    results = analyse(readStores(), buildSegments(gap), radius);
-    const yes = results.filter(s => s.passed).length, no = results.length - yes;
+    results = compute(radius, gap);
+    const yes = results.filter(s => s.passed === true).length, no = results.filter(s => s.passed === false).length;
     $('stats').innerHTML = [['Total toko valid', results.length, ''], ['Tidak dilewati', no, 'bad'], ['Dilewati', yes, 'ok'],
-      ['Cakupan', results.length ? (yes / results.length * 100).toFixed(1) + '%' : '-', ''], ['Koordinat bermasalah', errors.length, '']]
+      ['Cakupan', yes + no ? (yes / (yes + no) * 100).toFixed(1) + '%' : '-', ''], ['Koordinat bermasalah', errors.length, ''], ...(isOdoo ? [['SCH belum ada KML', summary.filter(x => x.idx < 0).length, '']] : [])]
       .map(([l, v, c]) => `<div class="stat">${l}<b class="${c}">${v}</b></div>`).join('');
     $('msg').textContent = results.length ? '' : 'Tidak ada koordinat toko yang valid. Periksa pilihan kolom.';
     $('result').hidden = false;
+    pairTable();
     table();
     try { drawMap(); } catch (e) { $('map').textContent = 'Peta tidak bisa dimuat (cek internet).'; }
   }, 30);
@@ -351,8 +415,8 @@ function drawMap() {
   layer = L.featureGroup().addTo(map); markers.clear();
   const colors = ['#1f5fbf', '#7b3fb5', '#c56a00', '#00838f', '#5d4037', '#ad1457'];
   tracks.forEach((t, i) => t.lines.forEach(l => L.polyline(l, { color: colors[i % colors.length], weight: 3, opacity: .7 }).bindTooltip(esc(t.name), { sticky: true }).addTo(layer)));
-  results.forEach(s => markers.set(s, L.circleMarker([s.lat, s.lng], { radius: 6, color: '#fff', weight: 1, fillColor: s.passed ? '#16844a' : '#d03b3b', fillOpacity: 1 })
-    .bindPopup(`<b>${esc(s.name)}</b><br>${s.passed ? 'Dilewati: ' + esc(s.by) : 'Tidak dilewati'}<br>Jarak terdekat: ${s.dist} m`).addTo(layer)));
+  results.forEach(s => markers.set(s, L.circleMarker([s.lat, s.lng], { radius: 6, color: '#fff', weight: 1, fillColor: s.passed === null ? '#8a929c' : s.passed ? '#16844a' : '#d03b3b', fillOpacity: 1 })
+    .bindPopup(`<b>${esc(s.name)}</b><br>${s.passed ? 'Dilewati: ' + esc(s.by) : statusOf(s)}${isOdoo ? '<br>' + esc(schOf(s)) : ''}${s.passed === null ? '' : '<br>Jarak terdekat: ' + s.dist + ' m'}`).addTo(layer)));
   map.invalidateSize();
   if (layer.getLayers().length) map.fitBounds(layer.getBounds(), { padding: [20, 20] });
 }
@@ -361,12 +425,12 @@ let shown = [];
 function table() {
   const q = $('q').value.toLowerCase();
   shown = (filter === 'err' ? errors : results.filter(s => filter === 'all' || s.passed === (filter === 'yes')))
-    .filter(s => String(s.name).toLowerCase().includes(q));
-  $('th').innerHTML = '<tr><th>Nama Toko</th><th>Latitude</th><th>Longitude</th><th>Status</th><th>Jarak terdekat (m)</th><th>Sopir / file</th></tr>';
+    .filter(s => (String(s.name) + ' ' + (isOdoo ? schOf(s) : '')).toLowerCase().includes(q));
+  $('th').innerHTML = '<tr>' + (isOdoo ? '<th>SCH</th>' : '') + '<th>Nama Toko</th><th>Latitude</th><th>Longitude</th><th>Status</th><th>Jarak terdekat (m)</th><th>Sopir / file</th></tr>';
   const f = v => isFinite(v) ? v : '-';
-  $('tb').innerHTML = shown.slice(0, 1000).map((s, i) => `<tr data-i="${i}"><td>${esc(s.name)}</td><td>${f(s.lat)}</td><td>${f(s.lng)}</td>` +
+  $('tb').innerHTML = shown.slice(0, 1000).map((s, i) => `<tr data-i="${i}">${isOdoo ? '<td>' + esc(schOf(s)) + '</td>' : ''}<td>${esc(s.name)}</td><td>${f(s.lat)}</td><td>${f(s.lng)}</td>` +
     (filter === 'err' ? '<td class="bad">Koordinat bermasalah</td><td>-</td><td>-</td></tr>'
-      : `<td class="${s.passed ? 'ok">Dilewati' : 'bad">Tidak dilewati'}</td><td>${s.dist}</td><td>${esc(s.passed ? s.by : 'terdekat: ' + s.near)}</td></tr>`)).join('');
+      : `<td class="${s.passed ? 'ok' : 'bad'}">${statusOf(s)}</td><td>${s.dist}</td><td>${esc(s.passed === null ? '-' : s.passed ? s.by : 'terdekat: ' + s.near)}</td></tr>`)).join('');
   $('note').textContent = shown.length + ' toko' + (shown.length > 1000 ? ' (tampil 1000 pertama, semua ikut di Excel)' : '') + '. Klik baris untuk melihat di peta.';
 }
 document.querySelectorAll('[data-f]').forEach(b => b.onclick = () => {
@@ -390,12 +454,15 @@ $('export').onclick = () => {
   };
   const cells = s => header.map((_, i) => s.row[i] ?? '');
   const sheet = (name, list) => add(name, [[...header, 'Status', 'Jarak terdekat (m)', 'Dilewati oleh', 'Jalur terdekat'],
-    ...list.map(s => [...cells(s), s.passed ? 'Dilewati' : 'Tidak dilewati', s.dist, s.by, s.near])]);
+    ...list.map(s => [...cells(s), statusOf(s), s.dist, s.by, s.near])]);
   const yes = results.filter(s => s.passed);
   add('Ringkasan', [['Keterangan', 'Nilai'], ['Radius (m)', +$('radius').value], ['Jeda GPS maksimum (m)', +$('gap').value],
-    ['Total toko valid', results.length], ['Dilewati', yes.length], ['Tidak dilewati', results.length - yes.length],
+    ['Total toko valid', results.length], ['Dilewati', yes.length], ['Tidak dilewati', results.filter(s => s.passed === false).length],
     ['Koordinat bermasalah', errors.length], [], ['File jalur', 'Panjang (km)'], ...tracks.map(t => [t.name, +t.km.toFixed(2)])]);
-  sheet('Tidak Dilewati', results.filter(s => !s.passed));
+  if (isOdoo) add('Per SCH', [['SCH', 'Rute', 'KML kendaraan', 'Cara cocok', 'Toko', 'Dilewati', 'Tidak dilewati', 'Cakupan'],
+    ...summary.map(x => [x.sch, x.rute, x.idx >= 0 ? tracks[x.idx].name : '', x.how, x.total, x.idx >= 0 ? x.yes : '', x.idx >= 0 ? x.no : '', pct(x)])]);
+  sheet('Tidak Dilewati', results.filter(s => s.passed === false));
+  if (results.some(s => s.passed === null)) sheet('Belum Ada KML', results.filter(s => s.passed === null));
   sheet('Dilewati', yes);
   add('Koordinat Bermasalah', [header, ...errors.map(cells)]);
   XLSX.writeFile(wb, 'Hasil_Cek_Toko.xlsx');
