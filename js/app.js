@@ -56,7 +56,8 @@ const PAGE_META = {
   jalur: { title:'🛣️ Jalur Tersimpan', sub:'Daftar jalur baru yang sudah dibuat dan tersimpan' },
   kelola: { title:'🏪 Kelola Toko', sub:'Tambah, edit, dan hapus toko manual' },
   export: { title:'💾 Export & Backup', sub:'Download KML/GeoJSON atau backup seluruh data' },
-  odoo: { title:'🏭 Odoo Transport Scheduling', sub:'Optimasi jadwal transport dari data export Odoo' }
+  odoo: { title:'🏭 Odoo Transport Scheduling', sub:'Optimasi jadwal transport dari data export Odoo' },
+  cektoko: { title:'🔎 Cek Toko Dilewati', sub:'Bandingkan jalur KML sopir dengan titik toko' }
 };
 
 function switchPage(page) {
@@ -72,6 +73,13 @@ function switchPage(page) {
   if (page === 'hasil') {
     setTimeout(() => { if (map) map.invalidateSize(); else if (petaHasilTerakhir) renderPetaHasil(petaHasilTerakhir); }, 150);
     setTimeout(() => { if (map) map.invalidateSize(); }, 400);
+  }
+  if (page === 'cektoko') {
+    const frame = document.getElementById('cekTokoFrame');
+    if (frame && !frame.dataset.loaded) {
+      frame.src = 'cek-toko/index.html';
+      frame.dataset.loaded = '1';
+    }
   }
   if (page === 'odoo') {
     const frame = document.getElementById('odooModuleFrame');
@@ -2273,7 +2281,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
 /* ===== Iframe Odoo mengikuti tinggi isinya: satu scroll untuk seluruh halaman ===== */
 document.addEventListener('DOMContentLoaded', function () {
-  const frame = document.getElementById('odooModuleFrame');
+  ['odooModuleFrame', 'cekTokoFrame'].forEach(function (id) {
+  const frame = document.getElementById(id);
   if (!frame) return;
   const fit = function () {
     try {
@@ -2287,4 +2296,5 @@ document.addEventListener('DOMContentLoaded', function () {
     try { new ResizeObserver(fit).observe(frame.contentDocument.body); } catch (e) {}
   });
   window.addEventListener('resize', fit);
+  });
 });

@@ -1,0 +1,405 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<title>Cek Toko Dilewati Sopir</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+:root{--card:#fff;--line:#dce0da;--ink:#15191f;--muted:#5c6670;--paper:#f7f8f6;--bad:#b42318;--ok:#2f7d5b;--blue:#c2410c;--on:#fff}
+body.dark{--card:#171b20;--line:#2a3038;--ink:#e6e9ec;--muted:#8f99a4;--paper:#1d2227;--bad:#f0786e;--ok:#5cc79a;--blue:#ff8a5c;--on:#1a0f0a;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;font:13px/1.5 'IBM Plex Sans',system-ui,sans-serif;color:var(--ink);background:transparent}
+main{padding:0 0 4px}
+h1{font-size:21px;margin:4px 0}h2{font-size:15px;margin:0 0 8px}
+.muted{color:var(--muted);font-size:13px}
+.card{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:14px;margin-top:12px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(310px,1fr));gap:12px}
+input,select,textarea,button{font:inherit}
+input[type=number],input[type=search],select,textarea{border:1px solid var(--line);border-radius:6px;padding:6px 8px;background:var(--card);color:var(--ink)}
+textarea{width:100%;min-height:70px}
+button{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:6px;padding:7px 14px;cursor:pointer}
+button.primary{background:var(--blue);border-color:var(--blue);color:var(--on);font-weight:600}
+button:disabled{opacity:.45;cursor:default}
+button.on{background:var(--ink);color:var(--card)}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.stat{border:1px solid var(--line);border-radius:8px;padding:10px;background:var(--card);color:var(--ink)}
+.stat b{display:block;font-size:24px}
+#map{height:460px;border-radius:8px}
+.tbl{max-height:420px;overflow:auto;border:1px solid var(--line);border-radius:8px;margin-top:8px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+th{position:sticky;top:0;background:var(--paper)}
+tbody tr{cursor:pointer}tbody tr:hover{background:var(--paper)}
+.bad{color:var(--bad);font-weight:600}.ok{color:var(--ok);font-weight:600}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<div class="muted">Data diproses di browser Anda, tidak dikirim ke server.</div>
+
+<div class="grid">
+  <section class="card">
+    <h2>1. File KML / KMZ perjalanan sopir</h2>
+    <input type="file" id="kml" accept=".kml,.kmz" multiple>
+    <div class="muted">Bisa pilih banyak file sekaligus (banyak sopir / hari).</div>
+    <div id="kmlInfo"></div>
+  </section>
+  <section class="card">
+    <h2>2. Data toko (Export Odoo / Excel / CSV)</h2>
+    <input type="file" id="toko" accept=".xlsx,.xls,.csv,.txt">
+    <div class="muted"><b>Export Odoo Transport Scheduling</b> langsung dikenali (picking, exchange, return, others, forward). File lain: perlu kolom Latitude &amp; Longitude, atau satu kolom "latlong". Atau tempel dari Excel (dengan baris judul):</div>
+    <textarea id="paste" placeholder="Nama Toko&#9;Latitude&#9;Longitude"></textarea>
+    <button id="usePaste">Pakai data tempelan</button>
+    <div id="map_cols" class="row" hidden>
+      <label>Nama <select id="cName"></select></label>
+      <label>Latitude <select id="cLat"></select></label>
+      <label>Longitude <select id="cLng"></select></label>
+      <label>Latlong gabungan <select id="cBoth"></select></label>
+    </div>
+    <div id="tokoInfo" class="muted"></div>
+  </section>
+</div>
+
+<section class="card">
+  <div class="row">
+    <label><b>Radius dianggap dilewati:</b> <input type="number" id="radius" value="50" min="5" step="5" style="width:90px"> meter</label>
+    <label>Putus jalur jika jeda GPS &gt; <input type="number" id="gap" value="1000" min="50" step="50" style="width:90px"> meter</label>
+    <button class="primary" id="run" disabled>Proses</button>
+  </div>
+  <div class="muted">"Dilewati" berarti jalur GPS berada dalam radius toko, belum tentu toko dikunjungi.</div>
+  <div id="msg" class="bad"></div>
+</section>
+
+<div id="result" hidden>
+  <div class="stats" id="stats" style="margin-top:12px"></div>
+  <section class="card">
+    <div id="map"></div>
+    <div class="muted"><span class="bad">● tidak dilewati</span> &nbsp; <span class="ok">● dilewati</span> &nbsp; garis = jalur sopir</div>
+  </section>
+  <section class="card">
+    <div class="row">
+      <button data-f="no" class="on">Tidak dilewati</button>
+      <button data-f="yes">Dilewati</button>
+      <button data-f="all">Semua</button>
+      <button data-f="err">Koordinat bermasalah</button>
+      <input type="search" id="q" placeholder="Cari toko...">
+      <button class="primary" id="export">Download Excel</button>
+    </div>
+    <div class="tbl"><table><thead id="th"></thead><tbody id="tb"></tbody></table></div>
+    <div class="muted" id="note"></div>
+  </section>
+</div>
+</main>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script src="https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.0.20/leaflet-maplibre-gl.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let tracks = [], header = [], rows = [], results = [], errors = [], filter = 'no', map, layer, markers = new Map();
+
+/* ---------- Ikuti mode gelap halaman utama ---------- */
+try {
+  const host = window.parent.document.body;
+  const sync = () => document.body.classList.toggle('dark', host.classList.contains('dark'));
+  new MutationObserver(sync).observe(host, { attributes: true, attributeFilter: ['class'] });
+  sync();
+} catch (e) {}
+
+/* ---------- KML ---------- */
+const R = 6371000, rad = Math.PI / 180;
+function dist(a, b) {
+  const x = (b[1] - a[1]) * rad * Math.cos((a[0] + b[0]) / 2 * rad), y = (b[0] - a[0]) * rad;
+  return Math.hypot(x, y) * R;
+}
+const all = (el, name) => Array.from(el.getElementsByTagNameNS('*', name));
+const toPoint = a => (isFinite(a[0]) && isFinite(a[1]) && (a[0] || a[1])) ? [a[1], a[0]] : null; // KML: lng,lat
+const parseCoords = t => t.trim().split(/\s+/).map(s => toPoint(s.split(',').map(Number))).filter(Boolean);
+
+function parseKml(text) {
+  const doc = new DOMParser().parseFromString(text, 'application/xml');
+  if (doc.getElementsByTagName('parsererror').length) throw new Error('KML rusak');
+  const paths = [];
+  all(doc, 'LineString').forEach(l => all(l, 'coordinates').forEach(c => paths.push(parseCoords(c.textContent))));
+  all(doc, 'Track').forEach(t => paths.push(all(t, 'coord').map(c => toPoint(c.textContent.trim().split(/\s+/).map(Number))).filter(Boolean)));
+  if (!paths.some(p => p.length)) {
+    // file berisi titik GPS saja: sambungkan sesuai urutan
+    const pts = [];
+    all(doc, 'Point').forEach(p => all(p, 'coordinates').forEach(c => pts.push(...parseCoords(c.textContent))));
+    paths.push(pts);
+  }
+  return paths.filter(p => p.length);
+}
+
+$('kml').onchange = async e => {
+  tracks = []; $('msg').textContent = '';
+  const info = [];
+  for (const f of e.target.files) {
+    try {
+      let text;
+      if (/\.kmz$/i.test(f.name)) {
+        const zip = await JSZip.loadAsync(f);
+        const entry = Object.values(zip.files).find(z => /\.kml$/i.test(z.name));
+        text = await entry.async('string');
+      } else text = await f.text();
+      const paths = parseKml(text);
+      if (!paths.length) throw new Error('tidak ada titik jalur');
+      tracks.push({ name: f.name.replace(/\.km[lz]$/i, ''), paths });
+      info.push(`<div class="ok">✓ ${esc(f.name)}: ${paths.reduce((n, p) => n + p.length, 0)} titik</div>`);
+    } catch (err) {
+      info.push(`<div class="bad">✗ ${esc(f.name)}: ${esc(err.message)}</div>`);
+    }
+  }
+  $('kmlInfo').innerHTML = info.join('');
+  ready();
+};
+
+/* ---------- Data toko ---------- */
+$('toko').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  try {
+    const wb = /\.(csv|txt)$/i.test(f.name)
+      ? XLSX.read(await f.text(), { type: 'string', raw: true })
+      : XLSX.read(await f.arrayBuffer(), { type: 'array' });
+    loadTable(XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: '' }));
+  } catch (err) { $('tokoInfo').textContent = 'Gagal membaca file: ' + err.message; }
+};
+$('usePaste').onclick = () => {
+  const lines = $('paste').value.split(/\r?\n/).filter(l => l.trim());
+  if (!lines.length) return;
+  const sep = lines[0].includes('\t') ? '\t' : lines[0].includes(';') ? ';' : ',';
+  loadTable(lines.map(l => l.split(sep)));
+};
+
+const PATTERNS = {
+  cName: [/nama.*(toko|customer|pelanggan)/, /^(nama|name|toko|customer|pelanggan|display.?name)$/, /nama|name|toko|customer/],
+  cLat: [/^(lat|latitude|lintang)$/, /latitude|^lat[ _.]|[ _.]lat$/],
+  cLng: [/^(lng|lon|long|longitude|bujur)$/, /longitude|^(lng|lon|long)[ _.]|[ _.](lng|lon|long)$/],
+  cBoth: [/lat.?(long|lng|lon)(?!itude)|koordinat|coordinate|titik.?lokasi|geo/]
+};
+const findCol = (cells, key) => {
+  for (const re of PATTERNS[key]) {
+    const i = cells.findIndex(c => re.test(String(c).trim().toLowerCase()));
+    if (i >= 0) return i;
+  }
+  return -1;
+};
+
+/* ---------- Export Odoo Transport Scheduling ---------- */
+const ODOO = [
+  ['Picking', 'picking_line/name', 'picking_line/partner_id/lat', 'picking_line/partner_id/lng'],
+  ['Exchange', 'exchange_line/name', 'exchange_line/partner_id/lat', 'exchange_line/partner_id/lng'],
+  ['Return', 'return_line/partner_id/name', 'return_line/partner_id/lat', 'return_line/partner_id/lng'],
+  ['Others', 'others_id/reqothers_out_id/ship_addrs', 'others_id/reqothers_out_id/lat_delivery', 'others_id/reqothers_out_id/lng_delivery', 'others_id/reqothers_out_id/display_name'],
+  ['Forward', 'forward_line/display_name', 'forward_line/lat_delivery', 'forward_line/lng_delivery', 'forward_line/pic']
+];
+function fromOdoo(data) {
+  const head = (data[0] || []).map(h => String(h).replace(/^\uFEFF/, '').trim().toLowerCase());
+  const col = n => head.indexOf(n);
+  const types = ODOO.filter(t => col(t[2]) >= 0 && col(t[3]) >= 0);
+  if (!types.length) return null;
+  const stores = new Map(); let sch = '', rute = '';
+  data.slice(1).forEach(r => {
+    const get = n => String(r[col(n)] ?? '').trim();
+    // baris lanjutan Odoo kosong di kolom jadwal: pakai jadwal sebelumnya
+    if (get('id') || get('name')) { sch = get('name') || get('id'); rute = get('list_rute').replace(/,\s*$/, ''); }
+    types.forEach(([jenis, n, la, ln, ref]) => {
+      const name = get(n), lat = get(la).replace(/^'/, ''), lng = get(ln).replace(/^'/, '');
+      if (!name && !lat && !lng) return;
+      const key = [sch, name, lat, lng].join('|');
+      if (!stores.has(key)) stores.set(key, { sch, rute, name, lat, lng, jenis: new Set(), ref: new Set(), n: 0 });
+      const s = stores.get(key);
+      s.jenis.add(jenis); s.n++;
+      if (ref && get(ref)) s.ref.add(get(ref));
+    });
+  });
+  return [['Jadwal SCH', 'Rute', 'Nama Toko', 'Latitude', 'Longitude', 'Jenis', 'Jumlah baris', 'Referensi / PIC'],
+    ...[...stores.values()].map(s => [s.sch, s.rute, s.name, s.lat, s.lng, [...s.jenis].join(', '), s.n, [...s.ref].join(', ')])];
+}
+
+function loadTable(data) {
+  const odoo = fromOdoo(data);
+  if (odoo) data = odoo;
+  // cari baris judul di 10 baris pertama
+  let best = 0, score = -1;
+  data.slice(0, 10).forEach((r, i) => {
+    const s = Object.keys(PATTERNS).filter(k => findCol(r, k) >= 0).length;
+    if (s > score) { score = s; best = i; }
+  });
+  header = (data[best] || []).map((h, i) => String(h).trim() || 'Kolom ' + (i + 1));
+  rows = data.slice(best + 1).filter(r => r.some(c => String(c).trim() !== ''));
+  for (const id of Object.keys(PATTERNS)) {
+    $(id).innerHTML = '<option value="-1">-</option>' + header.map((h, i) => `<option value="${i}">${esc(h)}</option>`).join('');
+    $(id).value = findCol(header, id);
+    $(id).onchange = ready;
+  }
+  $('map_cols').hidden = false;
+  $('tokoInfo').textContent = odoo
+    ? `Export Odoo terbaca: ${rows.length} titik toko unik dari ${new Set(rows.map(r => r[0])).size} jadwal.`
+    : rows.length + ' baris terbaca. Periksa pilihan kolom di atas.';
+  ready();
+}
+
+const clean = v => String(v).trim().replace(/^'/, '');
+const num = v => typeof v === 'number' ? v : (clean(v) === '' ? NaN : Number(clean(v).replace(',', '.')));
+function splitBoth(v) {
+  const s = clean(v);
+  const m = s.match(/^\(?\s*(-?\d+\.\d+)\s*[,; ]\s*(-?\d+\.\d+)\s*\)?$/)
+         || s.match(/^\(?\s*(-?\d+,\d+)\s*[,; ]\s*(-?\d+,\d+)\s*\)?$/)
+         || s.match(/^\(?\s*(-?\d+(?:\.\d+)?)\s*[,;]\s*(-?\d+(?:\.\d+)?)\s*\)?$/);
+  return m ? [num(m[1]), num(m[2])] : [NaN, NaN];
+}
+function readStores() {
+  const [n, la, ln, both] = ['cName', 'cLat', 'cLng', 'cBoth'].map(id => +$(id).value);
+  const good = []; errors = [];
+  rows.forEach((r, i) => {
+    let [lat, lng] = la >= 0 && ln >= 0 ? [num(r[la]), num(r[ln])] : splitBoth(r[both] ?? '');
+    if (Math.abs(lat) > 90 && Math.abs(lng) <= 90) [lat, lng] = [lng, lat]; // kolom tertukar
+    const s = { row: r, name: n >= 0 ? r[n] : 'Baris ' + (i + 1), lat, lng };
+    if (isFinite(lat) && isFinite(lng) && (lat || lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) good.push(s);
+    else errors.push(s);
+  });
+  return good;
+}
+function ready() {
+  const cols = header.length && ((+$('cLat').value >= 0 && +$('cLng').value >= 0) || +$('cBoth').value >= 0);
+  $('run').disabled = !(tracks.length && rows.length && cols);
+  $('result').hidden = true;
+}
+$('radius').oninput = $('gap').oninput = () => { $('result').hidden = true; };
+
+/* ---------- Hitung jarak ---------- */
+function segDist(p, a, b) {
+  const k = Math.cos(p[0] * rad) * rad * R, m = rad * R;
+  const ax = (a[1] - p[1]) * k, ay = (a[0] - p[0]) * m, bx = (b[1] - p[1]) * k, by = (b[0] - p[0]) * m;
+  const dx = bx - ax, dy = by - ay, l = dx * dx + dy * dy;
+  const t = l ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / l)) : 0;
+  return Math.hypot(ax + t * dx, ay + t * dy);
+}
+function buildSegments(gap) {
+  const segs = [];
+  tracks.forEach(tr => {
+    tr.lines = [];
+    tr.paths.forEach(p => {
+      let line = [p[0]];
+      for (let i = 1; i < p.length; i++) {
+        if (dist(p[i - 1], p[i]) > gap) { tr.lines.push(line); line = []; }
+        line.push(p[i]);
+      }
+      tr.lines.push(line);
+    });
+    tr.km = 0;
+    tr.lines.forEach(l => {
+      if (l.length === 1) segs.push([l[0], l[0], tr]);
+      for (let i = 1; i < l.length; i++) { segs.push([l[i - 1], l[i], tr]); tr.km += dist(l[i - 1], l[i]) / 1000; }
+    });
+  });
+  return segs;
+}
+function analyse(stores, segs, radius) {
+  stores.forEach(s => {
+    const p = [s.lat, s.lng], dLat = radius / 111000, dLng = dLat / Math.max(.1, Math.cos(s.lat * rad));
+    let min = Infinity, near = null; const passed = new Set();
+    for (const [a, b, tr] of segs) {
+      // lewati cepat segmen yang jelas lebih jauh dari jarak terdekat sejauh ini
+      const f = Math.max(1, min / radius);
+      if (Math.min(a[0], b[0]) > p[0] + dLat * f || Math.max(a[0], b[0]) < p[0] - dLat * f ||
+          Math.min(a[1], b[1]) > p[1] + dLng * f || Math.max(a[1], b[1]) < p[1] - dLng * f) continue;
+      const d = segDist(p, a, b);
+      if (d < min) { min = d; near = tr; }
+      if (d <= radius) passed.add(tr.name);
+    }
+    s.dist = Math.round(min); s.near = near ? near.name : '';
+    s.passed = passed.size > 0; s.by = [...passed].join(', ');
+  });
+  return stores;
+}
+
+/* ---------- Tampilan ---------- */
+$('run').onclick = () => {
+  const radius = +$('radius').value, gap = +$('gap').value;
+  if (!(radius > 0 && gap > 0)) { $('msg').textContent = 'Radius dan jeda GPS harus lebih dari 0.'; return; }
+  $('msg').textContent = 'Memproses...';
+  setTimeout(() => {
+    results = analyse(readStores(), buildSegments(gap), radius);
+    const yes = results.filter(s => s.passed).length, no = results.length - yes;
+    $('stats').innerHTML = [['Total toko valid', results.length, ''], ['Tidak dilewati', no, 'bad'], ['Dilewati', yes, 'ok'],
+      ['Cakupan', results.length ? (yes / results.length * 100).toFixed(1) + '%' : '-', ''], ['Koordinat bermasalah', errors.length, '']]
+      .map(([l, v, c]) => `<div class="stat">${l}<b class="${c}">${v}</b></div>`).join('');
+    $('msg').textContent = results.length ? '' : 'Tidak ada koordinat toko yang valid. Periksa pilihan kolom.';
+    $('result').hidden = false;
+    table();
+    try { drawMap(); } catch (e) { $('map').textContent = 'Peta tidak bisa dimuat (cek internet).'; }
+  }, 30);
+};
+
+function drawMap() {
+  if (!map) {
+    map = L.map('map', { preferCanvas: true });
+    try { L.maplibreGL({ style: 'https://tiles.openfreemap.org/styles/positron' }).addTo(map); }
+    catch (e) { L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(map); }
+  }
+  if (layer) layer.remove();
+  layer = L.featureGroup().addTo(map); markers.clear();
+  const colors = ['#1f5fbf', '#7b3fb5', '#c56a00', '#00838f', '#5d4037', '#ad1457'];
+  tracks.forEach((t, i) => t.lines.forEach(l => L.polyline(l, { color: colors[i % colors.length], weight: 3, opacity: .7 }).bindTooltip(esc(t.name), { sticky: true }).addTo(layer)));
+  results.forEach(s => markers.set(s, L.circleMarker([s.lat, s.lng], { radius: 6, color: '#fff', weight: 1, fillColor: s.passed ? '#16844a' : '#d03b3b', fillOpacity: 1 })
+    .bindPopup(`<b>${esc(s.name)}</b><br>${s.passed ? 'Dilewati: ' + esc(s.by) : 'Tidak dilewati'}<br>Jarak terdekat: ${s.dist} m`).addTo(layer)));
+  map.invalidateSize();
+  if (layer.getLayers().length) map.fitBounds(layer.getBounds(), { padding: [20, 20] });
+}
+
+let shown = [];
+function table() {
+  const q = $('q').value.toLowerCase();
+  shown = (filter === 'err' ? errors : results.filter(s => filter === 'all' || s.passed === (filter === 'yes')))
+    .filter(s => String(s.name).toLowerCase().includes(q));
+  $('th').innerHTML = '<tr><th>Nama Toko</th><th>Latitude</th><th>Longitude</th><th>Status</th><th>Jarak terdekat (m)</th><th>Sopir / file</th></tr>';
+  const f = v => isFinite(v) ? v : '-';
+  $('tb').innerHTML = shown.slice(0, 1000).map((s, i) => `<tr data-i="${i}"><td>${esc(s.name)}</td><td>${f(s.lat)}</td><td>${f(s.lng)}</td>` +
+    (filter === 'err' ? '<td class="bad">Koordinat bermasalah</td><td>-</td><td>-</td></tr>'
+      : `<td class="${s.passed ? 'ok">Dilewati' : 'bad">Tidak dilewati'}</td><td>${s.dist}</td><td>${esc(s.passed ? s.by : 'terdekat: ' + s.near)}</td></tr>`)).join('');
+  $('note').textContent = shown.length + ' toko' + (shown.length > 1000 ? ' (tampil 1000 pertama, semua ikut di Excel)' : '') + '. Klik baris untuk melihat di peta.';
+}
+document.querySelectorAll('[data-f]').forEach(b => b.onclick = () => {
+  filter = b.dataset.f;
+  document.querySelectorAll('[data-f]').forEach(x => x.classList.toggle('on', x === b));
+  table();
+});
+$('q').oninput = table;
+$('tb').onclick = e => {
+  const tr = e.target.closest('tr'); if (!tr) return;
+  const m = markers.get(shown[tr.dataset.i]);
+  if (m) { map.setView(m.getLatLng(), 17); m.openPopup(); $('map').scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+};
+
+$('export').onclick = () => {
+  const wb = XLSX.utils.book_new();
+  const add = (name, data) => {
+    const ws = XLSX.utils.aoa_to_sheet(data);
+    ws['!cols'] = data[0].map(() => ({ wch: 20 }));
+    XLSX.utils.book_append_sheet(wb, ws, name);
+  };
+  const cells = s => header.map((_, i) => s.row[i] ?? '');
+  const sheet = (name, list) => add(name, [[...header, 'Status', 'Jarak terdekat (m)', 'Dilewati oleh', 'Jalur terdekat'],
+    ...list.map(s => [...cells(s), s.passed ? 'Dilewati' : 'Tidak dilewati', s.dist, s.by, s.near])]);
+  const yes = results.filter(s => s.passed);
+  add('Ringkasan', [['Keterangan', 'Nilai'], ['Radius (m)', +$('radius').value], ['Jeda GPS maksimum (m)', +$('gap').value],
+    ['Total toko valid', results.length], ['Dilewati', yes.length], ['Tidak dilewati', results.length - yes.length],
+    ['Koordinat bermasalah', errors.length], [], ['File jalur', 'Panjang (km)'], ...tracks.map(t => [t.name, +t.km.toFixed(2)])]);
+  sheet('Tidak Dilewati', results.filter(s => !s.passed));
+  sheet('Dilewati', yes);
+  add('Koordinat Bermasalah', [header, ...errors.map(cells)]);
+  XLSX.writeFile(wb, 'Hasil_Cek_Toko.xlsx');
+};
+</script>
+</body>
+</html>
