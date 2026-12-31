@@ -83,6 +83,10 @@ tbody tr{cursor:pointer}tbody tr:hover{background:var(--paper)}
     <div class="tbl"><table><thead><tr><th>SCH</th><th>Rute</th><th>Data GPS kendaraan</th><th>Cara cocok</th><th>Toko</th><th>Dilewati</th><th>Tidak</th><th>Cakupan</th></tr></thead><tbody id="pairs"></tbody></table></div>
   </section>
   <section class="card">
+    <div id="schPick" hidden style="margin-bottom:8px">
+      <div class="row"><b>SCH di peta:</b> <button type="button" id="schAll">Semua</button> <button type="button" id="schNone">Kosongkan</button> <span class="muted" id="schCount"></span></div>
+      <div id="schList" class="row" style="max-height:110px;overflow:auto;margin-top:6px"></div>
+    </div>
     <div id="map"></div>
     <div class="muted"><span class="bad">● tidak dilewati</span> &nbsp; <span class="ok">● dilewati</span> &nbsp; garis = jalur sopir</div>
   </section>
@@ -109,7 +113,7 @@ tbody tr{cursor:pointer}tbody tr:hover{background:var(--paper)}
 <script>
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-let tracks = [], header = [], rows = [], results = [], errors = [], filter = 'no', map, layer, markers = new Map(), isOdoo = false, pairs = new Map(), summary = [];
+let tracks = [], header = [], rows = [], results = [], errors = [], filter = 'no', map, layer, markers = new Map(), isOdoo = false, pairs = new Map(), summary = [], hidden = new Set();
 
 /* ---------- Ikuti mode gelap halaman utama ---------- */
 try {
@@ -340,7 +344,7 @@ function readStores() {
 }
 function ready() {
   const cols = header.length && ((+$('cLat').value >= 0 && +$('cLng').value >= 0) || +$('cBoth').value >= 0);
-  pairs.clear();
+  pairs.clear(); hidden.clear();
   $('run').disabled = !(tracks.length && rows.length && cols);
   $('result').hidden = true;
 }
@@ -463,10 +467,28 @@ $('run').onclick = () => {
     $('msg').textContent = results.length ? '' : 'Tidak ada koordinat toko yang valid. Periksa pilihan kolom.';
     $('result').hidden = false;
     pairTable();
+    schPicker();
     table();
     try { drawMap(); } catch (e) { $('map').textContent = 'Peta tidak bisa dimuat (cek internet).'; }
   }, 30);
 };
+
+const COLORS = ['#1f5fbf', '#7b3fb5', '#c56a00', '#00838f', '#5d4037', '#ad1457', '#3949ab', '#827717', '#006064', '#e91e63', '#4e342e', '#0277bd', '#6a1b9a', '#ef6c00', '#37474f'];
+const visible = s => !isOdoo || !hidden.has(schOf(s));
+function schPicker() {
+  $('schPick').hidden = !isOdoo;
+  $('schList').innerHTML = summary.map((x, n) => `<label style="white-space:nowrap;margin-right:6px"><input type="checkbox" data-n="${n}"${hidden.has(x.sch) ? '' : ' checked'}> ` +
+    `<span style="color:${x.idx >= 0 ? COLORS[x.idx % COLORS.length] : '#8a929c'}">■</span> ${esc(x.sch.split('/').pop())}${x.idx >= 0 ? ' · ' + esc(tracks[x.idx].name) : ' · belum ada GPS'}</label>`).join('');
+  $('schCount').textContent = `${summary.filter(x => !hidden.has(x.sch)).length} dari ${summary.length} ditampilkan`;
+}
+function applyPick() { schPicker(); table(); try { drawMap(); } catch (e) {} }
+$('schList').onchange = e => {
+  const sch = summary[e.target.dataset.n].sch;
+  e.target.checked ? hidden.delete(sch) : hidden.add(sch);
+  applyPick();
+};
+$('schAll').onclick = () => { hidden.clear(); applyPick(); };
+$('schNone').onclick = () => { summary.forEach(x => hidden.add(x.sch)); applyPick(); };
 
 function drawMap() {
   if (!map) {
@@ -476,9 +498,10 @@ function drawMap() {
   }
   if (layer) layer.remove();
   layer = L.featureGroup().addTo(map); markers.clear();
-  const colors = ['#1f5fbf', '#7b3fb5', '#c56a00', '#00838f', '#5d4037', '#ad1457'];
-  tracks.forEach((t, i) => t.lines.forEach(l => L.polyline(l, { color: colors[i % colors.length], weight: 3, opacity: .7 }).bindTooltip(esc(t.name), { sticky: true }).addTo(layer)));
-  results.forEach(s => markers.set(s, L.circleMarker([s.lat, s.lng], { radius: 6, color: '#fff', weight: 1, fillColor: s.passed === null ? '#8a929c' : s.passed ? '#16844a' : '#d03b3b', fillOpacity: 1 })
+  // saat SCH disaring, tampilkan hanya jalur pasangannya
+  const used = hidden.size ? new Set(summary.filter(x => !hidden.has(x.sch)).map(x => x.idx)) : null;
+  tracks.forEach((t, i) => (used && !used.has(i) ? [] : t.lines).forEach(l => L.polyline(l, { color: COLORS[i % COLORS.length], weight: 3, opacity: .7 }).bindTooltip(esc(t.name), { sticky: true }).addTo(layer)));
+  results.filter(visible).forEach(s => markers.set(s, L.circleMarker([s.lat, s.lng], { radius: 6, color: '#fff', weight: 1, fillColor: s.passed === null ? '#8a929c' : s.passed ? '#16844a' : '#d03b3b', fillOpacity: 1 })
     .bindPopup(`<b>${esc(s.name)}</b><br>${s.passed ? 'Dilewati: ' + esc(s.by) : statusOf(s)}${isOdoo ? '<br>' + esc(schOf(s)) : ''}${s.passed === null ? '' : '<br>Jarak terdekat: ' + s.dist + ' m'}`).addTo(layer)));
   map.invalidateSize();
   if (layer.getLayers().length) map.fitBounds(layer.getBounds(), { padding: [20, 20] });
@@ -488,6 +511,7 @@ let shown = [];
 function table() {
   const q = $('q').value.toLowerCase();
   shown = (filter === 'err' ? errors : results.filter(s => filter === 'all' || s.passed === (filter === 'yes')))
+    .filter(visible)
     .filter(s => (String(s.name) + ' ' + (isOdoo ? schOf(s) : '')).toLowerCase().includes(q));
   $('th').innerHTML = '<tr>' + (isOdoo ? '<th>SCH</th>' : '') + '<th>Nama Toko</th><th>Latitude</th><th>Longitude</th><th>Status</th><th>Jarak terdekat (m)</th><th>Sopir / file</th></tr>';
   const f = v => isFinite(v) ? v : '-';
