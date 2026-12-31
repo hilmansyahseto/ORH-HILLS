@@ -9,6 +9,7 @@ index.html          Halaman utama (layout, menu, panel)
 css/app.css         Seluruh gaya aplikasi utama
 js/app.js           Logika aplikasi utama (Optimasi Rute, GPS, Analisis, dll.)
 odoo/index.html     Modul Odoo Transport Scheduling (dimuat dalam iframe)
+cek-toko/index.html Modul Cek Toko Dilewati: KML sopir vs data toko (iframe)
 ```
 
 Modul Odoo berjalan di iframe terpisah dan berkomunikasi dengan halaman utama lewat `window.postMessage`:
